@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- `release_wheels.yml` checks that a release tag names the version
+  CMakeLists.txt declares before publishing, and creates the GitHub release:
+  a pre-release suffix (`v2.0.0-beta.1`) publishes the PEP 440 pre-release
+  (`2.0.0b1`) and a GitHub pre-release, a bare version a full release.
+  Re-running a partly uploaded release publishes only the missing files.
+- `tools/register_pypi_placeholders.py` also claims `hydrocouplesdk` and
+  `fvqual`, and its closing steps name each project's repository and the move
+  into the HydroCouple organization.
+
 ## 2.0.0-beta.1 — 2026-11-13
 
 First beta of the 2.0 interface, and the release that fixes ABI 5. It settles

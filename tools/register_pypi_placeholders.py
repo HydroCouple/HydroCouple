@@ -64,6 +64,19 @@ PROJECTS = {
         "repository": "https://github.com/HydroCouple/Meshkit",
         "license": "Apache-2.0",
     },
+    "hydrocouplesdk": {
+        "module": "hydrocouplesdk",
+        "summary": "Prebuilt HydroCouple SDK: C++ headers, shared libraries and a CMake package",
+        "repository": "https://github.com/HydroCouple/HydroCoupleSDK",
+        "license": "MIT",
+    },
+    "fvqual": {
+        "module": "fvqual",
+        "summary": "Python bindings for FVQual, the 3D unstructured finite-volume hydrodynamic "
+                   "and water-quality model",
+        "repository": "https://github.com/HydroCouple/FVQual",
+        "license": "MIT",
+    },
 }
 
 INDEXES = {
@@ -231,11 +244,18 @@ def main() -> int:
         print(f"{name}: {index_url}/project/{name}/")
 
     print(textwrap.dedent(f"""
-        Next, for each project on {index_url}: Manage project -> Publishing -> add a
-        GitHub trusted publisher (owner HydroCouple; repository HydroCouple for
-        hydrocouple, Meshkit for hydrocouple.meshkit; workflow release_wheels.yml;
-        environment pypi). Then revoke the token you used here. After a project's
-        first real release, yank {VERSION} (Manage -> Releases)."""))
+        Next, on {index_url}:
+          1. Move each new project into the HydroCouple organization (Manage
+             project -> Settings -> transfer to an organization), so no personal
+             account owns it.
+          2. Add a GitHub trusted publisher to each (Manage project -> Publishing):
+             owner HydroCouple, workflow release_wheels.yml, environment pypi, and
+             repository:"""))
+    for name, _ in to_upload:
+        print(f"               {name:22s} {PROJECTS[name]['repository'].rsplit('/', 1)[-1]}")
+    print(textwrap.dedent(f"""
+          3. Revoke the token you used here.
+        After a project's first real release, yank {VERSION} (Manage -> Releases)."""))
     return status
 
 

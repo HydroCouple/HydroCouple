@@ -1,8 +1,21 @@
 name: Release Wheels
 
-# Builds the `hydrocouple` Python package for every supported platform and
-# publishes it to PyPI when a version tag is pushed. A manual run builds and
-# uploads the artifacts without publishing.
+# Builds the `hydrocouple` Python package for every supported platform.
+# Pushing a version tag also publishes it to PyPI and creates the GitHub
+# release; whether that is a pre-release or a full release follows from the
+# version itself:
+#
+#   v2.0.0-alpha.1, v2.0.0-beta.1, v2.0.0-rc.1
+#       PyPI pre-release 2.0.0a1 / 2.0.0b1 / 2.0.0rc1 (pip installs it only
+#       with --pre or an exact pin); GitHub release marked pre-release
+#   v2.0.0
+#       full release on PyPI (what `pip install hydrocouple` picks) and the
+#       latest GitHub release
+#
+# The tag must name the version CMakeLists.txt declares (project VERSION plus
+# HYDROCOUPLE_VERSION_SUFFIX), which is the version setup.py builds: the
+# publish job refuses a mismatch before anything is uploaded. A manual run
+# builds and uploads the artifacts without publishing.
 #
 # Publishing uses PyPI trusted publishing: the PyPI project `hydrocouple` must
 # list this repository, this workflow file and the `pypi` environment as a
@@ -77,6 +90,8 @@ jobs:
       url: https://pypi.org/p/hydrocouple
     permissions:
       id-token: write
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - name: Download distributions
         uses: actions/download-artifact@v4
@@ -84,5 +99,70 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Every distribution must carry the tag's version (v2.0.0-beta.1 and
+      # 2.0.0b1 are the same version); the version decides pre-release.
+      - name: Check the tag against the built version
+        id: version
+        shell: python
+        run: |
+          import os, pathlib, subprocess, sys
+          subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "packaging"], check=True)
+          from packaging.utils import parse_sdist_filename, parse_wheel_filename
+          from packaging.version import InvalidVersion, Version
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          try:
+              expected = Version(tag.removeprefix("v"))
+          except InvalidVersion:
+              sys.exit(f"::error::tag {tag} is not a version (v2.0.0, v2.0.0-beta.1, ...)")
+          found = {}
+          for path in sorted(pathlib.Path("dist").iterdir()):
+              if path.suffix == ".whl":
+                  found[path.name] = parse_wheel_filename(path.name)[1]
+              elif path.name.endswith(".tar.gz"):
+                  found[path.name] = parse_sdist_filename(path.name)[1]
+          if not found:
+              sys.exit("::error::no distributions to publish")
+          wrong = {name: str(version) for name, version in found.items() if version != expected}
+          if wrong:
+              for name, version in wrong.items():
+                  print(f"::error::{name} is version {version}, but the tag {tag} names {expected}")
+              sys.exit("Update the version in CMakeLists.txt or move the tag.")
+          kind = "pre-release" if expected.is_prerelease else "release"
+          print(f"Publishing {expected} as a {kind}: " + ", ".join(found))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={expected}\n")
+              output.write(f"prerelease={'true' if expected.is_prerelease else 'false'}\n")
+
       - name: Publish
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          # A re-run after a partial upload publishes only what is missing.
+          skip-existing: true
+
+  github-release:
+    name: GitHub release
+    needs: [ publish ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
+          prerelease: ${{ needs.publish.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.publish.outputs.prerelease == 'true' && 'false' || 'true' }}
