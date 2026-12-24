@@ -567,44 +567,44 @@ cdef class CppTriangleWrapper(CppPolygonWrapper):
 cdef class CppPolyhedralSurfaceWrapper(CppSurfaceWrapper):
     """Wrapper around a C++ ``Spatial::IPolyhedralSurface`` pointer."""
 
-    cdef sp.IPolyhedralSurface* _sptr
+    cdef sp.IPolyhedralSurface* _surface_ptr
 
     @property
     def patch_count(self) -> int:
         """Number of polygon patches."""
-        return self._sptr.patchCount()
+        return self._surface_ptr.patchCount()
 
     def patch(self, int64_t index):
         """The patch at the given index."""
-        return _wrap_geometry(<sp.IGeometry*>self._sptr.patch(index), self,
+        return _wrap_geometry(<sp.IGeometry*>self._surface_ptr.patch(index), self,
                               False)
 
     @property
     def vertex_count(self) -> int:
         """Number of vertices."""
-        return self._sptr.vertexCount()
+        return self._surface_ptr.vertexCount()
 
     def vertex(self, int64_t index):
         """The vertex at the given index."""
-        return _wrap_geometry(<sp.IGeometry*>self._sptr.vertex(index), self,
+        return _wrap_geometry(<sp.IGeometry*>self._surface_ptr.vertex(index), self,
                               False)
 
     def bounding_polygons(self, polygon):
         """The patches bounding ``polygon``, as a new multi-polygon."""
         if not isinstance(polygon, CppPolygonWrapper):
             raise TypeError("polygon must be a C++ polygon wrapper")
-        return _owned_geometry(<sp.IGeometry*>self._sptr.boundingPolygons(
+        return _owned_geometry(<sp.IGeometry*>self._surface_ptr.boundingPolygons(
             (<CppPolygonWrapper>polygon)._polyptr).release())
 
     @property
     def is_closed(self) -> bool:
         """Whether the surface bounds a solid."""
-        return self._sptr.isClosed()
+        return self._surface_ptr.isClosed()
 
     @property
     def mesh_view(self):
         """Bulk structure-of-arrays view of this surface."""
-        return _wrap_mesh_view(self._sptr.meshView(), self)
+        return _wrap_mesh_view(self._surface_ptr.meshView(), self)
 
 
 cdef class CppTINWrapper(CppPolyhedralSurfaceWrapper):
@@ -722,7 +722,7 @@ cdef void _bind_geometry(CppGeometryWrapper obj, sp.IGeometry* g):
     if isinstance(obj, CppTriangleWrapper):
         (<CppTriangleWrapper>obj)._triptr = sp.asTriangle(g)
     if isinstance(obj, CppPolyhedralSurfaceWrapper):
-        (<CppPolyhedralSurfaceWrapper>obj)._sptr = sp.asPolyhedralSurface(g)
+        (<CppPolyhedralSurfaceWrapper>obj)._surface_ptr = sp.asPolyhedralSurface(g)
     if isinstance(obj, CppTINWrapper):
         (<CppTINWrapper>obj)._tinptr = sp.asTIN(g)
     if isinstance(obj, CppGeometryCollectionWrapper):
