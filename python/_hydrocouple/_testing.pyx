@@ -99,7 +99,16 @@ from libcpp cimport bool as cbool
 from libc.stdint cimport uintptr_t, uint64_t
 from cpython.ref cimport PyObject
 
-from _hydrocouple._core cimport CppComponentDataItemWrapper
+from _hydrocouple._core cimport (
+    CppComponentDataItemWrapper,
+    owned_by,
+    readonly_view,
+)
+
+
+def empty_view():
+    """What the bindings return for an empty C++ span."""
+    return readonly_view(NULL, 0, cnp.NPY_FLOAT64, None)
 cimport _hydrocouple._dlpack as dl
 
 
@@ -265,15 +274,18 @@ cdef class LayeredFixture:
 
     @property
     def network(self):
-        return CppComponentDataItemWrapper.wrap(self._fixtures.network())
+        return owned_by(
+            CppComponentDataItemWrapper.wrap(self._fixtures.network()), self)
 
     @property
     def time_mesh(self):
-        return CppComponentDataItemWrapper.wrap(self._fixtures.timeMesh())
+        return owned_by(
+            CppComponentDataItemWrapper.wrap(self._fixtures.timeMesh()), self)
 
     @property
     def plain(self):
-        return CppComponentDataItemWrapper.wrap(self._fixtures.plain())
+        return owned_by(
+            CppComponentDataItemWrapper.wrap(self._fixtures.plain()), self)
 
     def set_stage(self, double stage):
         """Move the free surface; rewrites the profile in place and bumps
@@ -296,6 +308,7 @@ cdef extern from "binding_test_fixtures.h" namespace "HydroCouple::Python::Testi
     int& liveComponents()
     int& liveGeometries()
     int& liveAdaptedOutputs()
+    int& wiredAtDestruction()
 
     cdef cppclass BindingFixtures:
         BindingFixtures() except +
@@ -330,9 +343,15 @@ def live_adapted_outputs() -> int:
     return liveAdaptedOutputs()
 
 
+def wired_at_destruction() -> int:
+    """Fixture exchange items destroyed so far while a connection still
+    named them."""
+    return wiredAtDestruction()
+
+
 cdef class BindingFixture:
     """Owns one of every native fixture; hands each out through the
-    ordinary wrappers. Keep this object alive while its wrappers are used."""
+    ordinary wrappers, which keep this object alive."""
 
     cdef BindingFixtures* _fixtures
 
@@ -344,27 +363,27 @@ cdef class BindingFixture:
 
     @property
     def info(self):
-        return wrap_model_component_info(self._fixtures.infoPointer())
+        return owned_by(wrap_model_component_info(self._fixtures.infoPointer()), self)
 
     @property
     def component(self):
-        return wrap_model_component(self._fixtures.componentPointer())
+        return owned_by(wrap_model_component(self._fixtures.componentPointer()), self)
 
     @property
     def workflow(self):
-        return wrap_workflow(self._fixtures.workflowPointer())
+        return owned_by(wrap_workflow(self._fixtures.workflowPointer()), self)
 
     @property
     def geometry_item(self):
-        return wrap_data_item(self._fixtures.geometryItem())
+        return owned_by(wrap_data_item(self._fixtures.geometryItem()), self)
 
     @property
     def raster_item(self):
-        return wrap_data_item(self._fixtures.rasterItem())
+        return owned_by(wrap_data_item(self._fixtures.rasterItem()), self)
 
     @property
     def refused_output(self):
-        return wrap_data_item(self._fixtures.refusedOutput())
+        return owned_by(wrap_data_item(self._fixtures.refusedOutput()), self)
 
     @property
     def discharge_updates(self) -> int:

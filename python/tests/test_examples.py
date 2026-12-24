@@ -49,15 +49,8 @@ def test_sine_wave_component():
 
 def test_drive_cpp_component(tmp_path):
     pytest.importorskip("_hydrocouple._core")
-    compiler = shutil.which("g++") or shutil.which("clang++") or shutil.which("c++")
-    if compiler is None:
-        pytest.skip("no C++ compiler available")
-    suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    library = tmp_path / f"libcpp_sine{suffix}"
-    source = PYTHON_DIR / "tests" / "cpp_component" / "test_component.cpp"
-    built = subprocess.run(
-        [compiler, "-std=c++20", "-shared", "-fPIC", f"-I{INCLUDE_DIR}",
-         str(source), "-o", str(library)], capture_output=True, text=True)
-    assert built.returncode == 0, built.stderr
+    from component_build import build_component
+
+    library = build_component("test_component.cpp", tmp_path, name="cpp_sine")
     result = _run("drive_cpp_component.py", str(library))
     assert result.returncode == 0, result.stderr + result.stdout

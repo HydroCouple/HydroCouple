@@ -30,6 +30,7 @@ cimport _hydrocouple._dlpack as dl
 
 import sys
 
+cimport cython
 import numpy as np
 cimport numpy as cnp
 
@@ -136,6 +137,28 @@ cdef object _dlpack_capsule_of(object producer, object stream):
     return producer.__dlpack__(stream=stream)
 
 
+cdef int _mark_written(object buffer) except -1:
+    """Tell PyTorch that C++ has written into ``buffer`` in place.
+
+    Autograd detects in-place changes through a tensor's version counter,
+    which only PyTorch's own operations advance. A write through DLPack
+    goes around it: a graph that saved the tensor earlier would
+    differentiate with the new values and return a wrong gradient with no
+    error. Advancing the counter makes that case raise, as it does for
+    ``tensor.copy_()``.
+    """
+    torch = sys.modules.get("torch")
+    if torch is None or not isinstance(buffer, torch.Tensor):
+        return 0
+    graph = getattr(torch.autograd, "graph", None)
+    increment = getattr(graph, "increment_version", None)
+    if increment is None:       # before PyTorch 2.1
+        increment = getattr(torch._C, "_increment_version", None)
+    if increment is not None:
+        increment(buffer)
+    return 0
+
+
 cdef tuple _dlpack_data_plane(cpp.IComponentDataItem* ptr, object producer,
                               object start, object count, bint writable,
                               object stream):
@@ -160,8 +183,13 @@ cdef tuple _dlpack_data_plane(cpp.IComponentDataItem* ptr, object producer,
     cdef cpp.const_int64_span c = _as_span(&count_buf)
     msg.clear()
     if writable:
-        with nogil:
-            ok = ptr.getValuesInto(d, s, c, &msg)
+        try:
+            with nogil:
+                ok = ptr.getValuesInto(d, s, c, &msg)
+        finally:
+            # Also after a refusal or an exception: part of the selection
+            # may have been written.
+            _mark_written(producer)
     else:
         with nogil:
             ok = ptr.setValuesFrom(d, s, c, &msg)
@@ -542,13 +570,316 @@ cdef object owned_by(object child, object owner):
     return child
 
 
+cdef object readonly_view(const void* data, size_t count, int typenum,
+                          object owner):
+    """A read-only 1-D array over ``count`` elements of C++ memory at
+    ``data``, zero-copy, that keeps ``owner`` alive.
+
+    ``owner`` is the wrapper the memory was read through; as the array's
+    base it lives as long as the array or any view of it. It is not a
+    buffer, so NumPy also refuses to make the array writable again.
+    """
+    cdef cnp.npy_intp length = <cnp.npy_intp>count
+    if count == 0 or data == NULL:
+        length = 0
+        return cnp.PyArray_EMPTY(1, &length, typenum, 0)
+    cdef cnp.ndarray array = cnp.PyArray_SimpleNewFromData(
+        1, &length, typenum, <void*>data)
+    cnp.PyArray_CLEARFLAGS(array, cnp.NPY_ARRAY_WRITEABLE)
+    cnp.set_array_base(array, owner)
+    return array
+
+
+# ---------------------------------------------------------------------------
+# Connections between wrapped objects
+# ---------------------------------------------------------------------------
+#
+# Wiring hands one C++ object a raw pointer to another: an output records its
+# consumer and the consumer its provider, a workflow its components. The
+# interface (hc_conventions, "Lifetime and teardown") says a connection must
+# never outlive either of its ends, and that it is removed before either end
+# is destroyed. Python decides when a wrapped object is destroyed, so the
+# bindings keep that rule for the caller:
+#
+#  * every wiring call made through a wrapper records a _Link that holds the
+#    wrappers of both ends, so neither end is destroyed while the other still
+#    points at it;
+#  * the link is kept by the wrappers that own the two C++ objects (their
+#    "keepers"). The two keepers and the link form a reference cycle, which
+#    the garbage collector frees once nothing else refers to either end;
+#  * when it is freed, the link first removes the connection in C++ -- both
+#    ends are still alive at that point -- and only then lets go of them.
+#    The matching remove_*() call removes the link at once.
+#
+# The wrapper classes are declared no_gc_clear so that the collector never
+# empties a wrapper's _owner before its C++ object is destroyed; the cycle is
+# broken at the keepers' _links dicts instead.
+#
+# A connection with an end Python does not own (an object a C++ host or a
+# test fixture owns) cannot be torn down this way, because nothing tells
+# Python when that end dies. Such a link is kept in _unowned_links until the
+# matching remove_*() call: the Python-owned end stays alive rather than
+# leaving a dangling pointer behind.
+
+cdef enum:
+    _LINK_CONSUMER = 1      # output.addConsumer(input)
+    _LINK_PROVIDER = 2      # input.setProvider(output)
+    _LINK_MULTI_PROVIDER = 3  # multiInput.addProvider(output)
+    _LINK_ADAPTED = 4       # output.addAdaptedOutput(adapted)
+    _LINK_MEMBER = 5        # workflow.addModelComponent(component)
+    _LINK_WORKFLOW = 6      # component.setWorkflow(workflow)
+
+cdef dict _unowned_links = {}
+
+
+@cython.final
+@cython.no_gc_clear
+cdef class _Link:
+    """One connection: ``holder`` was given a pointer to ``target``."""
+
+    cdef int kind
+    cdef bint wired
+    cdef object key
+    cdef CppPropertyChangedWrapper holder
+    cdef CppPropertyChangedWrapper target
+    cdef CppPropertyChangedWrapper holder_keeper
+    cdef CppPropertyChangedWrapper target_keeper
+
+    def __dealloc__(self):
+        if self.wired and self.holder_keeper is not None:
+            _unwire(self)
+
+
+cdef CppPropertyChangedWrapper _keeper_of(object wrapper):
+    """The wrapper that owns ``wrapper``'s C++ object and so decides when it
+    is destroyed, or ``None`` when Python does not own it or cannot tell."""
+    cdef object owner
+    if isinstance(wrapper, CppModelComponentWrapper):
+        if (<CppModelComponentWrapper>wrapper)._owned.get() != NULL:
+            return <CppPropertyChangedWrapper>wrapper
+        return None
+    if isinstance(wrapper, CppWorkflowComponentWrapper):
+        if (<CppWorkflowComponentWrapper>wrapper)._owned.get() != NULL:
+            return <CppPropertyChangedWrapper>wrapper
+        return None
+    if isinstance(wrapper, CppAdaptedOutputWrapper):
+        if (<CppAdaptedOutputWrapper>wrapper)._owned_adapted.get() != NULL:
+            return <CppPropertyChangedWrapper>wrapper
+        return None
+    if isinstance(wrapper, CppComponentDataItemWrapper):
+        # An item handed out by the wrapper that owns its component.
+        owner = (<CppPropertyChangedWrapper>wrapper)._owner
+        if (isinstance(owner, CppModelComponentWrapper)
+                and (<CppModelComponentWrapper>owner)._owned.get() != NULL):
+            return <CppPropertyChangedWrapper>owner
+    return None
+
+
+cdef object _link_key(int kind, CppPropertyChangedWrapper holder,
+                      CppPropertyChangedWrapper target):
+    """``target`` is ``None`` for a connection the holder has one of (its
+    provider, its workflow)."""
+    return (kind, <uintptr_t>holder._signal,
+            <uintptr_t>target._signal if target is not None else 0)
+
+
+cdef _Link _find_link(object key, object first, object second):
+    cdef CppPropertyChangedWrapper keeper
+    cdef object found
+    for end in (first, second):
+        if end is None:
+            continue
+        keeper = _keeper_of(end)
+        if keeper is not None and keeper._links is not None:
+            found = keeper._links.get(key)
+            if found is not None:
+                return <_Link>found
+    found = _unowned_links.get(key)
+    return <_Link>found if found is not None else None
+
+
+cdef void _drop_link(int kind, object holder, object target, bint single):
+    """Forget a connection C++ no longer has. ``single`` as for
+    :func:`_record_link`."""
+    cdef object key = _link_key(kind, holder, None if single else target)
+    cdef _Link link = _find_link(key, holder, target)
+    if link is None:
+        return
+    if single and target is not None and link.target._signal != (
+            <CppPropertyChangedWrapper>target)._signal:
+        return
+    link.wired = False
+    if link.holder_keeper is None:
+        if _unowned_links.get(key) is link:
+            del _unowned_links[key]
+        return
+    if link.holder_keeper._links is not None:
+        link.holder_keeper._links.pop(key, None)
+    if link.target_keeper._links is not None:
+        link.target_keeper._links.pop(key, None)
+
+
+cdef void _record_link(int kind, object holder, object target, bint single):
+    """Record that ``holder``'s C++ object now points at ``target``'s.
+
+    ``single`` marks a connection the holder has one of (its provider, its
+    workflow), which replaces the previous one.
+    """
+    _drop_link(kind, holder, None if single else target, single)
+    cdef _Link link = _Link.__new__(_Link)
+    link.kind = kind
+    link.wired = True
+    link.holder = <CppPropertyChangedWrapper>holder
+    link.target = <CppPropertyChangedWrapper>target
+    link.key = _link_key(kind, link.holder, None if single else link.target)
+    cdef CppPropertyChangedWrapper holder_keeper = _keeper_of(holder)
+    cdef CppPropertyChangedWrapper target_keeper = _keeper_of(target)
+    if holder_keeper is None or target_keeper is None:
+        _unowned_links[link.key] = link
+        return
+    link.holder_keeper = holder_keeper
+    link.target_keeper = target_keeper
+    if holder_keeper._links is None:
+        holder_keeper._links = {}
+    if target_keeper._links is None:
+        target_keeper._links = {}
+    holder_keeper._links[link.key] = link
+    target_keeper._links[link.key] = link
+
+
+cdef object _linked_peer(object me, cpp.IPropertyChanged* other):
+    """The wrapper recorded for the object at ``other`` in a connection with
+    ``me``, or ``None``. It is the wrapper the caller wired with, so it
+    keeps the right owner alive; a wrapper made afresh from a pointer that
+    another object reported could only keep ``me`` alive."""
+    cdef CppPropertyChangedWrapper mine = <CppPropertyChangedWrapper>me
+    cdef CppPropertyChangedWrapper keeper = _keeper_of(me)
+    cdef CppPropertyChangedWrapper peer
+    cdef _Link link
+    if other == NULL:
+        return None
+    if keeper is None:
+        # Python does not own ``me``. A link it takes part in is kept in
+        # _unowned_links and keeps the other end's wrapper alive, so that
+        # wrapper can be trusted when Python owns its object.
+        for value in _unowned_links.values():
+            link = <_Link>value
+            peer = None
+            if (link.holder._signal == mine._signal
+                    and link.target._signal == other):
+                peer = link.target
+            elif (link.target._signal == mine._signal
+                    and link.holder._signal == other):
+                peer = link.holder
+            if peer is not None and _keeper_of(peer) is not None:
+                return peer
+        return None
+    if keeper._links is None:
+        return None
+    for value in keeper._links.values():
+        link = <_Link>value
+        if link.holder._signal == mine._signal and link.target._signal == other:
+            return link.target
+        if link.target._signal == mine._signal and link.holder._signal == other:
+            return link.holder
+    return None
+
+
+cdef bint _is_current(CppPropertyChangedWrapper wrapper) except -1:
+    """Whether an item is still one of its component's items. initialize()
+    may rebuild a component's items, and a pointer to a replaced one must
+    not be used; an object that is not such an item is always current."""
+    cdef object owner = wrapper._owner
+    if not (isinstance(wrapper, CppComponentDataItemWrapper)
+            and isinstance(owner, CppModelComponentWrapper)):
+        return True
+    cdef cpp.IModelComponent* component = (<CppModelComponentWrapper>owner)._ptr
+    cdef vector[cpp.IInput*] inputs = component.inputs()
+    cdef vector[cpp.IOutput*] outputs = component.outputs()
+    cdef size_t i
+    for i in range(inputs.size()):
+        if <cpp.IPropertyChanged*>inputs[i] == wrapper._signal:
+            return True
+    for i in range(outputs.size()):
+        if <cpp.IPropertyChanged*>outputs[i] == wrapper._signal:
+            return True
+    return False
+
+
+cdef void _unwire(_Link link) noexcept:
+    """Remove a connection in C++ before its ends are destroyed. Both ends
+    are alive here: the link still holds their wrappers."""
+    cdef cpp.IOutput* output
+    cdef cpp.IInput* input
+    cdef cpp.IModelComponent* component
+    cdef cpp.IWorkflowComponent* workflow
+    try:
+        if not _is_current(link.holder) or not _is_current(link.target):
+            return
+        if link.kind == _LINK_CONSUMER:
+            output = (<CppOutputWrapper>link.holder)._output
+            output.removeConsumer((<CppInputWrapper>link.target)._input)
+        elif link.kind == _LINK_PROVIDER:
+            input = (<CppInputWrapper>link.holder)._input
+            if input.provider() == (<CppOutputWrapper>link.target)._output:
+                input.setProvider(NULL)
+        elif link.kind == _LINK_MULTI_PROVIDER:
+            (<CppMultiInputWrapper>link.holder)._multi.removeProvider(
+                (<CppOutputWrapper>link.target)._output)
+        elif link.kind == _LINK_ADAPTED:
+            output = (<CppOutputWrapper>link.holder)._output
+            output.removeAdaptedOutput(
+                (<CppAdaptedOutputWrapper>link.target)._adapted)
+        elif link.kind == _LINK_MEMBER:
+            workflow = (<CppWorkflowComponentWrapper>link.holder)._ptr
+            workflow.removeModelComponent(
+                (<CppModelComponentWrapper>link.target)._ptr)
+        elif link.kind == _LINK_WORKFLOW:
+            component = (<CppModelComponentWrapper>link.holder)._ptr
+            workflow = (<CppWorkflowComponentWrapper>link.target)._ptr
+            if component.workflow() == workflow:
+                component.setWorkflow(NULL)
+    except Exception:
+        # Teardown: a component that refuses is destroyed all the same.
+        pass
+
+
+# What the bindings pass to ``__new__`` when they create a wrapper. It is not
+# reachable from Python, so a wrapper cannot be made there.
+cdef object _WRAP_TOKEN = object()
+
+
+cdef object wrap_token():
+    """The argument that lets ``Wrapper.__new__(Wrapper, wrap_token())``
+    through :func:`check_wrap_token`."""
+    return _WRAP_TOKEN
+
+
+cdef int check_wrap_token(object self, tuple args, dict kwargs) except -1:
+    """Called first by the ``__cinit__`` of every root wrapper class.
+
+    A wrapper is a view of a C++ object it was handed. One made from Python,
+    by calling the class or its ``__new__``, would hold a null pointer, and
+    its first use would dereference it; so creation is refused unless the
+    caller is the bindings themselves.
+    """
+    if len(args) == 1 and args[0] is _WRAP_TOKEN and not kwargs:
+        return 0
+    raise TypeError(
+        f"{type(self).__name__} wraps a C++ object and cannot be created "
+        f"from Python; obtain one from a loaded component, a workflow or "
+        f"one of the as_*() view functions")
+
+
+@cython.no_gc_clear
 cdef class CppPropertyChangedWrapper:
     """Base of every wrapper whose C++ object is an ``IPropertyChanged``.
 
     Two wrappers are equal when they wrap the same C++ object.
     """
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
+        check_wrap_token(self, args, kwargs)
         self._signal = NULL
 
     def __eq__(self, other):
@@ -583,7 +914,7 @@ cdef class CppPropertyChangedWrapper:
 cdef class CppDescriptionWrapper(CppPropertyChangedWrapper):
     """Wrapper of a C++ ``IDescription``: caption and description."""
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._description = NULL
 
     @property
@@ -608,13 +939,13 @@ cdef class CppDescriptionWrapper(CppPropertyChangedWrapper):
 cdef class CppIdentityWrapper(CppDescriptionWrapper):
     """Wrapper of a C++ ``IIdentity``: a description with a unique id."""
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._identity = NULL
 
     @staticmethod
     cdef CppIdentityWrapper wrap_identity(cpp.IIdentity* ptr):
         cdef CppIdentityWrapper obj = CppIdentityWrapper.__new__(
-            CppIdentityWrapper)
+            CppIdentityWrapper, wrap_token())
         bind_identity(obj, ptr)
         return obj
 
@@ -650,13 +981,13 @@ cdef const cpp.IIdentity* _identity_pointer(object label) except? NULL:
 cdef class CppDimensionWrapper(CppIdentityWrapper):
     """Wrapper around a C++ ``HydroCouple::IDimension`` pointer."""
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @staticmethod
     cdef CppDimensionWrapper wrap(cpp.IDimension* ptr):
         cdef CppDimensionWrapper obj = CppDimensionWrapper.__new__(
-            CppDimensionWrapper)
+            CppDimensionWrapper, wrap_token())
         obj._ptr = ptr
         bind_identity(obj, <cpp.IIdentity*>ptr)
         return obj
@@ -691,7 +1022,7 @@ cdef class CppValueDefinitionWrapper(CppDescriptionWrapper):
 
     cdef cpp.IValueDefinition* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     cdef void _bind(self, cpp.IValueDefinition* ptr):
@@ -730,7 +1061,7 @@ cdef class CppUnitDimensionsWrapper(CppDescriptionWrapper):
 
     cdef cpp.IUnitDimensions* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     def power(self, dimension) -> float:
@@ -744,7 +1075,7 @@ cdef class CppUnitWrapper(CppDescriptionWrapper):
 
     cdef cpp.IUnit* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @property
@@ -754,7 +1085,7 @@ cdef class CppUnitWrapper(CppDescriptionWrapper):
         if dims == NULL:
             return None
         cdef CppUnitDimensionsWrapper obj = CppUnitDimensionsWrapper.__new__(
-            CppUnitDimensionsWrapper)
+            CppUnitDimensionsWrapper, wrap_token())
         obj._ptr = dims
         bind_description(obj, <cpp.IDescription*>dims)
         return owned_by(obj, self)
@@ -785,7 +1116,7 @@ cdef class CppQuantityWrapper(CppValueDefinitionWrapper):
 
     cdef cpp.IQuantity* _quantity
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._quantity = NULL
 
     @property
@@ -794,7 +1125,7 @@ cdef class CppQuantityWrapper(CppValueDefinitionWrapper):
         cdef cpp.IUnit* unit = self._quantity.unit()
         if unit == NULL:
             return None
-        cdef CppUnitWrapper obj = CppUnitWrapper.__new__(CppUnitWrapper)
+        cdef CppUnitWrapper obj = CppUnitWrapper.__new__(CppUnitWrapper, wrap_token())
         obj._ptr = unit
         bind_description(obj, <cpp.IDescription*>unit)
         return owned_by(obj, self)
@@ -815,7 +1146,7 @@ cdef class CppQualityWrapper(CppValueDefinitionWrapper):
 
     cdef cpp.IQuality* _quality
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._quality = NULL
 
     @property
@@ -840,16 +1171,16 @@ cdef object wrap_value_definition(cpp.IValueDefinition* ptr):
     cdef CppQualityWrapper c
     cdef CppValueDefinitionWrapper v
     if quantity != NULL:
-        q = CppQuantityWrapper.__new__(CppQuantityWrapper)
+        q = CppQuantityWrapper.__new__(CppQuantityWrapper, wrap_token())
         q._bind(ptr)
         q._quantity = quantity
         return q
     if quality != NULL:
-        c = CppQualityWrapper.__new__(CppQualityWrapper)
+        c = CppQualityWrapper.__new__(CppQualityWrapper, wrap_token())
         c._bind(ptr)
         c._quality = quality
         return c
-    v = CppValueDefinitionWrapper.__new__(CppValueDefinitionWrapper)
+    v = CppValueDefinitionWrapper.__new__(CppValueDefinitionWrapper, wrap_token())
     v._bind(ptr)
     return v
 
@@ -875,13 +1206,13 @@ cdef class CppComponentDataItemWrapper(CppIdentityWrapper):
 
     # _ptr is declared in _core.pxd.
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @staticmethod
     cdef CppComponentDataItemWrapper wrap(cpp.IComponentDataItem* ptr):
         cdef CppComponentDataItemWrapper obj = (
-            CppComponentDataItemWrapper.__new__(CppComponentDataItemWrapper))
+            CppComponentDataItemWrapper.__new__(CppComponentDataItemWrapper, wrap_token()))
         bind_data_item(obj, ptr)
         return obj
 
@@ -982,13 +1313,13 @@ cdef class CppArgumentWrapper(CppComponentDataItemWrapper):
 
     cdef cpp.IArgument* _argument
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._argument = NULL
 
     @staticmethod
     cdef CppArgumentWrapper wrap_argument(cpp.IArgument* ptr):
         cdef CppArgumentWrapper obj = CppArgumentWrapper.__new__(
-            CppArgumentWrapper)
+            CppArgumentWrapper, wrap_token())
         obj._argument = ptr
         bind_data_item(obj, <cpp.IComponentDataItem*>ptr)
         return obj
@@ -1107,7 +1438,7 @@ cdef class CppInputWrapper(CppComponentDataItemWrapper):
 
     cdef cpp.IInput* _input
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._input = NULL
 
     cdef void _bind_input(self, cpp.IInput* ptr):
@@ -1117,11 +1448,21 @@ cdef class CppInputWrapper(CppComponentDataItemWrapper):
     @property
     def provider(self):
         """The output providing data to this input, or ``None``."""
-        return owned_by(_wrap_output(self._input.provider()), self)
+        cdef cpp.IOutput* provider = self._input.provider()
+        peer = _linked_peer(self, <cpp.IPropertyChanged*>provider)
+        if peer is not None:
+            return peer
+        return owned_by(_wrap_output(provider), self)
 
     def set_provider(self, provider) -> bool:
-        """Assign an output (or ``None``) as this input's provider."""
-        return self._input.setProvider(_output_pointer(provider))
+        """Assign an output (or ``None``) as this input's provider. The
+        provider is kept alive for as long as it is assigned."""
+        cdef bint ok = self._input.setProvider(_output_pointer(provider))
+        if ok and provider is None:
+            _drop_link(_LINK_PROVIDER, self, None, True)
+        elif ok:
+            _record_link(_LINK_PROVIDER, self, provider, True)
+        return ok
 
     def can_consume(self, provider):
         """Whether this input can consume the given output.
@@ -1141,7 +1482,7 @@ cdef class CppMultiInputWrapper(CppInputWrapper):
 
     cdef cpp.IMultiInput* _multi
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._multi = NULL
 
     @property
@@ -1151,28 +1492,63 @@ cdef class CppMultiInputWrapper(CppInputWrapper):
         return [_wrap_identity_or_none(labels[i], self)
                 for i in range(labels.size())]
 
+    def can_consume(self, provider, provider_role_identifier=None):
+        """Whether this input can consume the given output, optionally in
+        one of its declared provider roles.
+
+        :returns: ``(ok, message)``.
+        """
+        cdef string msg
+        cdef cpp.IOutput* candidate = _output_pointer(provider)
+        if candidate == NULL:
+            raise ValueError("provider must not be None")
+        cdef const cpp.IIdentity* role = _identity_pointer(
+            provider_role_identifier)
+        cdef bint ok
+        if role == NULL:
+            ok = self._input.canConsume(candidate, msg)
+        else:
+            ok = self._multi.canConsume(candidate, msg, role)
+        return bool(ok), msg.decode("utf-8")
+
     def is_required_provider(self, provider_label) -> bool:
         """Whether the labeled provider role must be filled."""
-        return self._multi.isRequiredProvider(_identity_pointer(provider_label))
+        cdef const cpp.IIdentity* label = _identity_pointer(provider_label)
+        if label == NULL:
+            raise ValueError("provider_label must not be None")
+        return self._multi.isRequiredProvider(label)
 
     @property
     def providers(self) -> list:
         """Every output this input consumes."""
         cdef vector[cpp.IOutput*] outputs = self._multi.providers()
-        return [owned_by(_wrap_output(outputs[i]), self)
-                for i in range(outputs.size())]
+        result = []
+        for i in range(outputs.size()):
+            peer = _linked_peer(self, <cpp.IPropertyChanged*>outputs[i])
+            result.append(peer if peer is not None
+                          else owned_by(_wrap_output(outputs[i]), self))
+        return result
 
     def add_provider(self, provider, provider_role_identifier=None) -> bool:
-        """Add a provider, optionally into a declared role."""
+        """Add a provider, optionally into a declared role. The provider
+        is kept alive until it is removed."""
         cdef cpp.IOutput* output = _output_pointer(provider)
         if output == NULL:
             raise ValueError("provider must not be None")
-        return self._multi.addProvider(
+        cdef bint ok = self._multi.addProvider(
             output, _identity_pointer(provider_role_identifier))
+        if ok:
+            _record_link(_LINK_MULTI_PROVIDER, self, provider, False)
+        return ok
 
     def remove_provider(self, provider) -> bool:
         """Remove a provider."""
-        return self._multi.removeProvider(_output_pointer(provider))
+        cdef cpp.IOutput* output = _output_pointer(provider)
+        if output == NULL:
+            raise ValueError("provider must not be None")
+        cdef bint ok = self._multi.removeProvider(output)
+        _drop_link(_LINK_MULTI_PROVIDER, self, provider, False)
+        return ok
 
 
 cdef object _wrap_input(cpp.IInput* ptr):
@@ -1183,11 +1559,11 @@ cdef object _wrap_input(cpp.IInput* ptr):
     cdef CppMultiInputWrapper m
     cdef CppInputWrapper w
     if multi != NULL:
-        m = CppMultiInputWrapper.__new__(CppMultiInputWrapper)
+        m = CppMultiInputWrapper.__new__(CppMultiInputWrapper, wrap_token())
         m._bind_input(ptr)
         m._multi = multi
         return m
-    w = CppInputWrapper.__new__(CppInputWrapper)
+    w = CppInputWrapper.__new__(CppInputWrapper, wrap_token())
     w._bind_input(ptr)
     return w
 
@@ -1211,7 +1587,7 @@ cdef class CppOutputWrapper(CppComponentDataItemWrapper):
 
     cdef cpp.IOutput* _output
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._output = NULL
 
     cdef void _bind_output(self, cpp.IOutput* ptr):
@@ -1222,7 +1598,12 @@ cdef class CppOutputWrapper(CppComponentDataItemWrapper):
     def consumers(self) -> list:
         """Inputs currently consuming from this output."""
         cdef vector[cpp.IInput*] c = self._output.consumers()
-        return [owned_by(_wrap_input(c[i]), self) for i in range(c.size())]
+        result = []
+        for i in range(c.size()):
+            peer = _linked_peer(self, <cpp.IPropertyChanged*>c[i])
+            result.append(peer if peer is not None
+                          else owned_by(_wrap_input(c[i]), self))
+        return result
 
     def add_consumer(self, consumer, provider_role=None):
         """Connect an input to this output -- the single wiring entry point.
@@ -1230,32 +1611,56 @@ cdef class CppOutputWrapper(CppComponentDataItemWrapper):
         ``provider_role`` is the role this output fills for a multi-input
         consumer (one of its ``provider_labels``), or ``None``. The output
         checks ``can_consume`` and may refuse by raising.
+
+        While they are connected each end keeps the other alive: dropping
+        the last reference to one component does not destroy it under the
+        other. ``remove_consumer`` ends that; otherwise the garbage
+        collector frees both once neither is referred to, removing the
+        connection first.
         """
         cdef cpp.IInput* input = _input_pointer(consumer)
         if input == NULL:
             raise ValueError("consumer must not be None")
         self._output.addConsumer(input, _identity_pointer(provider_role))
+        _record_link(_LINK_CONSUMER, self, consumer, False)
 
     def remove_consumer(self, consumer) -> bool:
         """Remove an input from this output's consumer list."""
-        return self._output.removeConsumer(_input_pointer(consumer))
+        cdef cpp.IInput* input = _input_pointer(consumer)
+        if input == NULL:
+            raise ValueError("consumer must not be None")
+        cdef bint ok = self._output.removeConsumer(input)
+        _drop_link(_LINK_CONSUMER, self, consumer, False)
+        # removeConsumer() also takes this output away as the consumer's
+        # provider (IOutput::removeConsumer).
+        _drop_link(_LINK_PROVIDER, consumer, self, True)
+        _drop_link(_LINK_MULTI_PROVIDER, consumer, self, False)
+        return ok
 
     @property
     def adapted_outputs(self) -> list:
         """Adapted outputs chained onto this output."""
         cdef vector[cpp.IAdaptedOutput*] adapted = self._output.adaptedOutputs()
-        return [owned_by(_wrap_output(<cpp.IOutput*>adapted[i]), self)
-                for i in range(adapted.size())]
+        result = []
+        for i in range(adapted.size()):
+            peer = _linked_peer(self, <cpp.IPropertyChanged*>adapted[i])
+            result.append(peer if peer is not None else owned_by(
+                _wrap_output(<cpp.IOutput*>adapted[i]), self))
+        return result
 
     def add_adapted_output(self, adapted_output):
-        """Chain an adapted output onto this output. The output does not
-        take ownership: keep the adapted output's wrapper alive."""
+        """Chain an adapted output onto this output. The adapted output
+        stays owned by its own wrapper, which is kept alive while it is
+        chained here."""
         self._output.addAdaptedOutput(_adapted_pointer(adapted_output))
+        _record_link(_LINK_ADAPTED, self, adapted_output, False)
 
     def remove_adapted_output(self, adapted_output) -> bool:
         """Unchain an adapted output."""
-        return self._output.removeAdaptedOutput(
+        cdef bint ok = self._output.removeAdaptedOutput(
             _adapted_pointer(adapted_output))
+        _drop_link(_LINK_ADAPTED, self, adapted_output, False)
+        return ok
 
     def update_values(self, query_specifier=None):
         """Bring the values up to date for ``query_specifier`` (an input,
@@ -1265,6 +1670,7 @@ cdef class CppOutputWrapper(CppComponentDataItemWrapper):
             self._output.updateValues(q)
 
 
+@cython.no_gc_clear    # _adaptee_wrapper must outlive the C++ adapter
 cdef class CppAdaptedOutputWrapper(CppOutputWrapper):
     """Wrapper around a C++ ``HydroCouple::IAdaptedOutput`` pointer.
 
@@ -1274,8 +1680,12 @@ cdef class CppAdaptedOutputWrapper(CppOutputWrapper):
 
     cdef cpp.IAdaptedOutput* _adapted
     cdef unique_ptr[cpp.IAdaptedOutput] _owned_adapted
+    # The wrapper of the output this one was created over. An adapter's
+    # destructor deregisters from its adaptee (IOutput::addAdaptedOutput), so
+    # the adaptee has to outlive it.
+    cdef object _adaptee_wrapper
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._adapted = NULL
 
     def __dealloc__(self):
@@ -1301,7 +1711,12 @@ cdef class CppAdaptedOutputWrapper(CppOutputWrapper):
     @property
     def adaptee(self):
         """The output this one adapts."""
-        return owned_by(_wrap_output(self._adapted.adaptee()), self)
+        cdef cpp.IOutput* adaptee = self._adapted.adaptee()
+        if (adaptee != NULL and self._adaptee_wrapper is not None
+                and (<CppPropertyChangedWrapper>self._adaptee_wrapper)._signal
+                == <cpp.IPropertyChanged*>adaptee):
+            return self._adaptee_wrapper
+        return owned_by(_wrap_output(adaptee), self)
 
     def refresh(self):
         """Pull from the adaptee and recompute."""
@@ -1392,11 +1807,11 @@ cdef object _wrap_output(cpp.IOutput* ptr):
     cdef CppAdaptedOutputWrapper a
     cdef CppOutputWrapper w
     if adapted != NULL:
-        a = CppAdaptedOutputWrapper.__new__(CppAdaptedOutputWrapper)
+        a = CppAdaptedOutputWrapper.__new__(CppAdaptedOutputWrapper, wrap_token())
         a._bind_output(ptr)
         a._adapted = adapted
         return a
-    w = CppOutputWrapper.__new__(CppOutputWrapper)
+    w = CppOutputWrapper.__new__(CppOutputWrapper, wrap_token())
     w._bind_output(ptr)
     return w
 
@@ -1426,7 +1841,7 @@ cdef class CppAdaptedOutputFactoryWrapper(CppIdentityWrapper):
 
     cdef cpp.IAdaptedOutputFactory* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     def get_available_adapted_output_ids(self, provider, consumer=None) -> list:
@@ -1444,8 +1859,10 @@ cdef class CppAdaptedOutputFactoryWrapper(CppIdentityWrapper):
                               consumer=None):
         """Create the identified adapted output over ``provider``.
 
-        The returned wrapper owns the adapted output. Chaining it onto the
-        provider (``add_adapted_output``) does not transfer ownership.
+        The returned wrapper owns the adapted output and keeps ``provider``
+        alive, because an adapted output must be destroyed before the output
+        it adapts. Chaining it onto the provider (``add_adapted_output``)
+        does not transfer ownership.
         """
         cdef cpp.IIdentity* identity = <cpp.IIdentity*>_identity_pointer(
             adapted_provider_id)
@@ -1459,10 +1876,11 @@ cdef class CppAdaptedOutputFactoryWrapper(CppIdentityWrapper):
             return None
         cdef cpp.IAdaptedOutput* raw = made.get()
         cdef CppAdaptedOutputWrapper wrapper = CppAdaptedOutputWrapper.__new__(
-            CppAdaptedOutputWrapper)
+            CppAdaptedOutputWrapper, wrap_token())
         wrapper._bind_output(<cpp.IOutput*>raw)
         wrapper._adapted = raw
         wrapper._owned_adapted.reset(made.release())
+        wrapper._adaptee_wrapper = provider
         return owned_by(wrapper, self)
 
 
@@ -1470,7 +1888,7 @@ cdef object _wrap_factory(cpp.IAdaptedOutputFactory* ptr):
     if ptr == NULL:
         return None
     cdef CppAdaptedOutputFactoryWrapper w = (
-        CppAdaptedOutputFactoryWrapper.__new__(CppAdaptedOutputFactoryWrapper))
+        CppAdaptedOutputFactoryWrapper.__new__(CppAdaptedOutputFactoryWrapper, wrap_token()))
     w._ptr = ptr
     bind_identity(w, <cpp.IIdentity*>ptr)
     return w
@@ -1485,7 +1903,7 @@ cdef class CppComponentInfoWrapper(CppIdentityWrapper):
 
     cdef cpp.IComponentInfo* _info
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._info = NULL
 
     cdef void _bind_info(self, cpp.IComponentInfo* ptr):
@@ -1554,14 +1972,14 @@ cdef class CppModelComponentInfoWrapper(CppComponentInfoWrapper):
 
     cdef cpp.IModelComponentInfo* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @staticmethod
     cdef CppModelComponentInfoWrapper wrap(cpp.IModelComponentInfo* ptr):
         cdef CppModelComponentInfoWrapper obj = (
             CppModelComponentInfoWrapper.__new__(
-                CppModelComponentInfoWrapper))
+                CppModelComponentInfoWrapper, wrap_token()))
         obj._ptr = ptr
         obj._bind_info(<cpp.IComponentInfo*>ptr)
         return obj
@@ -1592,7 +2010,7 @@ cdef class CppWorkflowComponentInfoWrapper(CppComponentInfoWrapper):
 
     cdef cpp.IWorkflowComponentInfo* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     def create_component_instance(self):
@@ -1673,6 +2091,7 @@ cdef tuple _differential_call(cpp.IDifferentiableModelComponent* comp,
                               cpp.IDifferentiableAdaptedOutput* adapter=NULL):
     """Marshal (item, role, buffer) triples and call vjp or jvp on the
     component, or on the adapter when ``comp`` is NULL."""
+    seeds, results = list(seeds), list(results)
     leases = []
     cdef vector[cpp.DifferentialEntry] seed_entries, result_entries
     cdef cpp.DifferentialEntry entry
@@ -1694,20 +2113,24 @@ cdef tuple _differential_call(cpp.IDifferentiableModelComponent* comp,
         result_entries.data(), result_entries.size())
     cdef string msg
     cdef bint ok
-    if comp != NULL:
-        if forward:
-            with nogil:
-                ok = comp.jvp(s, r, &msg)
+    try:
+        if comp != NULL:
+            if forward:
+                with nogil:
+                    ok = comp.jvp(s, r, &msg)
+            else:
+                with nogil:
+                    ok = comp.vjp(s, r, &msg)
         else:
-            with nogil:
-                ok = comp.vjp(s, r, &msg)
-    else:
-        if forward:
-            with nogil:
-                ok = adapter.jvp(s, r, &msg)
-        else:
-            with nogil:
-                ok = adapter.vjp(s, r, &msg)
+            if forward:
+                with nogil:
+                    ok = adapter.jvp(s, r, &msg)
+            else:
+                with nogil:
+                    ok = adapter.vjp(s, r, &msg)
+    finally:
+        for item, role, buffer in results:
+            _mark_written(buffer)
     del leases
     return bool(ok), msg.decode("utf-8")
 
@@ -1740,7 +2163,7 @@ cdef class CppModelComponentWrapper(CppIdentityWrapper):
     by its wrapper and destroyed with it.
     """
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     def __dealloc__(self):
@@ -1749,7 +2172,7 @@ cdef class CppModelComponentWrapper(CppIdentityWrapper):
     @staticmethod
     cdef CppModelComponentWrapper wrap(cpp.IModelComponent* ptr):
         cdef CppModelComponentWrapper obj = (
-            CppModelComponentWrapper.__new__(CppModelComponentWrapper))
+            CppModelComponentWrapper.__new__(CppModelComponentWrapper, wrap_token()))
         obj._ptr = ptr
         bind_identity(obj, <cpp.IIdentity*>ptr)
         return obj
@@ -1820,9 +2243,13 @@ cdef class CppModelComponentWrapper(CppIdentityWrapper):
         wrappers) up to date at least; releases the GIL during the C++
         compute."""
         cdef vector[cpp.IOutput*] required
+        cdef cpp.IOutput* required_output
         if required_outputs is not None:
             for output in required_outputs:
-                required.push_back(_output_pointer(output))
+                required_output = _output_pointer(output)
+                if required_output == NULL:
+                    raise ValueError("required_outputs must not contain None")
+                required.push_back(required_output)
         with nogil:
             self._ptr.update(required)
 
@@ -1848,6 +2275,9 @@ cdef class CppModelComponentWrapper(CppIdentityWrapper):
         cdef const cpp.IWorkflowComponent* workflow = self._ptr.workflow()
         if workflow == NULL:
             return None
+        peer = _linked_peer(self, <cpp.IPropertyChanged*>workflow)
+        if peer is not None:
+            return peer
         return CppWorkflowComponentWrapper.wrap(
             <cpp.IWorkflowComponent*>workflow)
 
@@ -1860,6 +2290,10 @@ cdef class CppModelComponentWrapper(CppIdentityWrapper):
                                 "None")
             workflow = (<CppWorkflowComponentWrapper>value)._ptr
         self._ptr.setWorkflow(workflow)
+        if value is None:
+            _drop_link(_LINK_WORKFLOW, self, None, True)
+        else:
+            _record_link(_LINK_WORKFLOW, self, value, True)
 
     @property
     def reference_directory(self) -> str:
@@ -1992,7 +2426,7 @@ cdef class CppWorkflowComponentWrapper(CppIdentityWrapper):
     cdef cpp.IWorkflowComponent* _ptr
     cdef unique_ptr[cpp.IWorkflowComponent] _owned
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     def __dealloc__(self):
@@ -2002,7 +2436,7 @@ cdef class CppWorkflowComponentWrapper(CppIdentityWrapper):
     cdef CppWorkflowComponentWrapper wrap(cpp.IWorkflowComponent* ptr):
         cdef CppWorkflowComponentWrapper obj = (
             CppWorkflowComponentWrapper.__new__(
-                CppWorkflowComponentWrapper))
+                CppWorkflowComponentWrapper, wrap_token()))
         obj._ptr = ptr
         bind_identity(obj, <cpp.IIdentity*>ptr)
         return obj
@@ -2015,7 +2449,7 @@ cdef class CppWorkflowComponentWrapper(CppIdentityWrapper):
             return None
         cdef CppWorkflowComponentInfoWrapper wrapper = (
             CppWorkflowComponentInfoWrapper.__new__(
-                CppWorkflowComponentInfoWrapper))
+                CppWorkflowComponentInfoWrapper, wrap_token()))
         wrapper._ptr = info
         wrapper._bind_info(<cpp.IComponentInfo*>info)
         return owned_by(wrapper, self)
@@ -2029,7 +2463,10 @@ cdef class CppWorkflowComponentWrapper(CppIdentityWrapper):
 
     def is_required_model_component(self, label) -> bool:
         """Whether the labeled component role must be filled."""
-        return self._ptr.isRequiredModelComponent(_identity_pointer(label))
+        cdef const cpp.IIdentity* role = _identity_pointer(label)
+        if role == NULL:
+            raise ValueError("label must not be None")
+        return self._ptr.isRequiredModelComponent(role)
 
     @property
     def status(self):
@@ -2082,21 +2519,31 @@ cdef class CppWorkflowComponentWrapper(CppIdentityWrapper):
         """Model components managed by this workflow."""
         cdef vector[cpp.IModelComponent*] comps = (
             self._ptr.modelComponents())
-        return [owned_by(CppModelComponentWrapper.wrap(comps[i]), self)
-                for i in range(comps.size())]
+        result = []
+        for i in range(comps.size()):
+            peer = _linked_peer(self, <cpp.IPropertyChanged*>comps[i])
+            result.append(peer if peer is not None else owned_by(
+                CppModelComponentWrapper.wrap(comps[i]), self))
+        return result
 
-    def add_model_component(self, CppModelComponentWrapper component,
+    def add_model_component(self, CppModelComponentWrapper component not None,
                             model_role_identifier=None) -> bool:
-        """Add a model component to the workflow, optionally into a role."""
+        """Add a model component to the workflow, optionally into a role.
+        The component is kept alive while it is a member."""
         cdef string message
-        return self._ptr.addModelComponent(
+        cdef bint ok = self._ptr.addModelComponent(
             component._ptr, _identity_pointer(model_role_identifier),
             &message)
+        if ok:
+            _record_link(_LINK_MEMBER, self, component, False)
+        return ok
 
     def remove_model_component(
-            self, CppModelComponentWrapper component) -> bool:
+            self, CppModelComponentWrapper component not None) -> bool:
         """Remove a model component from the workflow."""
-        return self._ptr.removeModelComponent(component._ptr)
+        cdef bint ok = self._ptr.removeModelComponent(component._ptr)
+        _drop_link(_LINK_MEMBER, self, component, False)
+        return ok
 
     # -- Signal/slot -------------------------------------------------------
 
@@ -2212,26 +2659,53 @@ _register_abc_subclasses()
 # ---------------------------------------------------------------------------
 # Component loader
 # ---------------------------------------------------------------------------
-from posix.dlfcn cimport dlopen, dlsym, dlclose, dlerror, RTLD_LAZY
+#
+# The loading convention is hydrocouplecomponentabi.h's: a library publishes
+# a pure-C stamp of the toolchain and interface ABI it was built with, and a
+# host compares it with its own before it calls anything that returns a C++
+# object. This extension is the host, and its own stamp is compiled in.
 
-ctypedef cpp.IModelComponentInfo* (*ComponentInfoFactory)()
+cdef extern from "dynamic_library.h" namespace "HydroCouple::Python":
+    void* openLibrary(const string& path, string& error)
+    void* librarySymbol(void* handle, const char* name)
+    void closeLibrary(void* handle)
+
+cdef extern from "hydrocouplecomponentabi.h":
+    const char* HYDROCOUPLE_COMPONENT_ABI_STAMP
+    const char* HYDROCOUPLE_COMPONENT_ABI_SYMBOL
+    const char* HYDROCOUPLE_COMPONENT_INFO_SYMBOL
+    const char* HYDROCOUPLE_COMPONENT_LEGACY_INFO_SYMBOL
+    const char* HYDROCOUPLE_COMPONENT_UNSTAMPED
+
+ctypedef const char* (*_AbiStampFn)() noexcept
+ctypedef cpp.IComponentInfo* (*_ComponentInfoFn)() except +
+ctypedef cpp.IModelComponentInfo* (*_LegacyComponentInfoFn)() except +
+
+
+def host_abi_stamp() -> str:
+    """The ABI stamp of this extension: what a component library's own stamp
+    must equal for :func:`load_component` to load it."""
+    return (<bytes>HYDROCOUPLE_COMPONENT_ABI_STAMP).decode("utf-8")
 
 
 cdef class LoadedLibrary:
-    """Wraps a ``dlopen`` handle and ensures ``dlclose`` on deallocation.
+    """An open component library; closes it when deallocated.
 
-    Keep this alive for the entire lifetime of any loaded component.
+    Every wrapper of an object from the library keeps this alive, so the
+    library is closed only after its last component has been destroyed.
     """
 
     cdef void* _handle
     cdef str _path
+    cdef str _stamp
+    cdef bint _stamped
 
     def __cinit__(self):
         self._handle = NULL
 
     def __dealloc__(self):
         if self._handle != NULL:
-            dlclose(self._handle)
+            closeLibrary(self._handle)
             self._handle = NULL
 
     @property
@@ -2239,61 +2713,183 @@ cdef class LoadedLibrary:
         """File-system path of the loaded shared library."""
         return self._path
 
+    @property
+    def abi_stamp(self) -> str:
+        """The ABI stamp the library reported, or a fixed text naming the
+        legacy convention when it carries none."""
+        return self._stamp
 
-def load_component(str library_path, str symbol_name="CreateComponentInfo"):
+    @property
+    def is_stamped(self) -> bool:
+        """Whether the library carries an ABI stamp. ``False`` for a legacy
+        ``CreateComponentInfo`` library, whose toolchain could not be
+        checked."""
+        return self._stamped
+
+    def __repr__(self):
+        return f"<LoadedLibrary {self._path!r} abi={self._stamp!r}>"
+
+
+def load_component(str library_path, symbol_name=None, *,
+                   bint require_stamp=False, bint allow_abi_mismatch=False):
     """Load a compiled C++ HydroCouple component from a shared library.
 
+    The library is read by the convention of ``hydrocouplecomponentabi.h``:
+
+    1. ``hydrocouple_component_abi_v1()`` gives its ABI stamp, which must
+       equal :func:`host_abi_stamp`. A different stamp is refused, and never
+       falls back to the legacy factory.
+    2. ``hydrocouple_component_info_v1()`` then gives the component info.
+    3. A library with no stamp but a ``CreateComponentInfo`` factory (the
+       convention before the stamp) is loaded with a warning, because its
+       toolchain cannot be checked.
+
     :param library_path: Path to the shared library (.so / .dylib / .dll).
-    :param symbol_name: Exported ``extern "C"`` factory returning an
-        ``IModelComponentInfo*``.
-    :returns: ``(component, component_info, library_handle)``; keep the
-        handle alive for the component's lifetime.
-    :raises OSError: if the library or symbol cannot be loaded.
+    :param symbol_name: Name of an ``extern "C"`` factory returning an
+        ``IModelComponentInfo*``, to use in place of the standard entry
+        point. The stamp is still checked when the library has one.
+    :param require_stamp: Refuse a library that carries no stamp.
+    :param allow_abi_mismatch: Load a library whose stamp differs, with a
+        warning. Only for a toolchain known to be binary compatible with
+        this extension's: a real mismatch crashes the interpreter.
+    :returns: ``(component, component_info, library)``. The component is a
+        model component or, for a workflow library, a workflow; its wrapper
+        owns it and keeps the library open.
+    :raises OSError: if the library cannot be opened or has no entry point.
+    :raises hydrocouple.loader.ComponentAbiError: (an ``OSError``) if the
+        stamp is missing where required, null, or different.
     :raises RuntimeError: if a factory returns null.
+    :raises TypeError: if the library provides something other than a model
+        or workflow component.
     """
-    cdef bytes c_path = library_path.encode("utf-8")
-    cdef bytes c_sym = symbol_name.encode("utf-8")
-    cdef const char* err_msg
-    cdef void* sym
+    import os
+    import warnings
+    from hydrocouple.loader import ComponentAbiError, ComponentAbiWarning
 
+    if symbol_name is not None and not isinstance(symbol_name, str):
+        raise TypeError("symbol_name must be a str or None")
+    # An existing file is opened by its full path, so that the system does
+    # not look for the name elsewhere; a bare name is left to its search.
+    cdef str resolved = (os.path.abspath(library_path)
+                         if os.path.exists(library_path) else library_path)
+    cdef string c_path = resolved.encode("utf-8")
+    cdef string error
     cdef LoadedLibrary lib = LoadedLibrary.__new__(LoadedLibrary)
-    lib._path = library_path
-    lib._handle = dlopen(c_path, RTLD_LAZY)
+    lib._path = resolved
+    lib._handle = openLibrary(c_path, error)
     if lib._handle == NULL:
-        err_msg = dlerror()
-        raise OSError(
-            f"Cannot load library '{library_path}': "
-            f"{err_msg.decode('utf-8') if err_msg != NULL else 'unknown error'}"
-        )
+        raise OSError(f"Cannot load library '{library_path}': "
+                      f"{error.decode('utf-8', 'replace')}")
 
-    sym = dlsym(lib._handle, c_sym)
-    if sym == NULL:
-        err_msg = dlerror()
-        raise OSError(
-            f"Symbol '{symbol_name}' not found in '{library_path}': "
-            f"{err_msg.decode('utf-8') if err_msg != NULL else 'unknown error'}"
-        )
+    cdef str host = host_abi_stamp()
+    cdef str abi_name = (<bytes>HYDROCOUPLE_COMPONENT_ABI_SYMBOL).decode()
+    cdef str info_name = (<bytes>HYDROCOUPLE_COMPONENT_INFO_SYMBOL).decode()
+    cdef str legacy_name = (
+        <bytes>HYDROCOUPLE_COMPONENT_LEGACY_INFO_SYMBOL).decode()
+    cdef bytes c_symbol
 
-    cdef ComponentInfoFactory factory = <ComponentInfoFactory>sym
-    cdef cpp.IModelComponentInfo* info = factory()
+    # 1. The stamp: the only entry point that is safe to call unchecked.
+    cdef void* abi_symbol = librarySymbol(
+        lib._handle, HYDROCOUPLE_COMPONENT_ABI_SYMBOL)
+    cdef const char* reported
+    if abi_symbol != NULL:
+        reported = (<_AbiStampFn>abi_symbol)()
+        if reported == NULL:
+            raise ComponentAbiError(
+                f"'{library_path}' reported a null ABI stamp", None, host)
+        lib._stamp = (<bytes>reported).decode("utf-8", "replace")
+        lib._stamped = True
+        if lib._stamp != host:
+            if not allow_abi_mismatch:
+                raise ComponentAbiError(
+                    f"'{library_path}' was built for a different ABI and "
+                    f"was not loaded.\n  library: {lib._stamp}\n"
+                    f"  host:    {host}\n"
+                    f"Rebuild the component with the toolchain and the "
+                    f"HydroCouple headers this extension was built with.",
+                    lib._stamp, host)
+            warnings.warn(
+                f"'{library_path}' has ABI stamp {lib._stamp!r}, not this "
+                f"extension's {host!r}; loaded because allow_abi_mismatch "
+                f"was given", ComponentAbiWarning, stacklevel=3)
+    else:
+        lib._stamp = (<bytes>HYDROCOUPLE_COMPONENT_UNSTAMPED).decode()
+        lib._stamped = False
+
+    # 2. The component info, now that C++ may cross the boundary.
+    cdef void* factory = NULL
+    cdef bint legacy = symbol_name is not None or not lib._stamped
+    cdef str factory_name
+    if symbol_name is not None:
+        factory_name = symbol_name
+    elif lib._stamped:
+        factory_name = info_name
+    else:
+        factory_name = legacy_name
+    c_symbol = factory_name.encode("utf-8")
+    factory = librarySymbol(lib._handle, c_symbol)
+    if factory == NULL:
+        if symbol_name is not None:
+            raise OSError(
+                f"Symbol '{symbol_name}' not found in '{library_path}'")
+        if lib._stamped:
+            raise OSError(
+                f"'{library_path}' has an ABI stamp but no {info_name}()")
+        raise OSError(
+            f"'{library_path}' is not a HydroCouple component library: it "
+            f"exports neither {abi_name}() nor {legacy_name}()")
+    if not lib._stamped:
+        if require_stamp:
+            raise ComponentAbiError(
+                f"'{library_path}' carries no ABI stamp (it exports only "
+                f"{factory_name}()), and require_stamp was given. Declare "
+                f"the component with HYDROCOUPLE_DECLARE_COMPONENT.",
+                None, host)
+        warnings.warn(
+            f"'{library_path}' carries no ABI stamp, so its toolchain and "
+            f"interface version cannot be checked against this extension's "
+            f"({host}). Declare the component with "
+            f"HYDROCOUPLE_DECLARE_COMPONENT (hydrocouplecomponentabi.h).",
+            ComponentAbiWarning, stacklevel=3)
+
+    cdef cpp.IComponentInfo* info
+    if legacy:
+        info = <cpp.IComponentInfo*>(<_LegacyComponentInfoFn>factory)()
+    else:
+        info = (<_ComponentInfoFn>factory)()
     if info == NULL:
         raise RuntimeError(
-            f"Factory '{symbol_name}' in '{library_path}' returned null"
-        )
+            f"{factory_name}() in '{library_path}' returned null")
+    if os.path.isabs(resolved):
+        info.setLibraryFilePath(c_path)
 
-    cdef unique_ptr[cpp.IModelComponent] comp = info.createComponentInstance()
-    if comp.get() == NULL:
+    # 3. A component of the kind the library provides, owned by its wrapper.
+    #    The wrapper keeps the info, which keeps the library: the component
+    #    is destroyed before the library is closed.
+    cdef cpp.IModelComponentInfo* model_info = cpp.asModelComponentInfo(info)
+    cdef cpp.IWorkflowComponentInfo* workflow_info = (
+        cpp.asWorkflowComponentInfo(info))
+    cdef CppWorkflowComponentInfoWrapper workflow_wrapper
+    if model_info != NULL:
+        info_wrapper = owned_by(
+            CppModelComponentInfoWrapper.wrap(model_info), lib)
+    elif workflow_info != NULL:
+        workflow_wrapper = CppWorkflowComponentInfoWrapper.__new__(
+            CppWorkflowComponentInfoWrapper, wrap_token())
+        workflow_wrapper._ptr = workflow_info
+        workflow_wrapper._bind_info(info)
+        info_wrapper = owned_by(workflow_wrapper, lib)
+    elif cpp.isAdaptedOutputFactoryComponentInfo(info):
+        raise TypeError(
+            f"'{library_path}' provides an adapted-output factory "
+            f"component, which load() does not create; it loads model and "
+            f"workflow components")
+    else:
+        raise TypeError(
+            f"'{library_path}' provides a component info that is neither "
+            f"an IModelComponentInfo nor an IWorkflowComponentInfo")
+    component = info_wrapper.create_component_instance()
+    if component is None:
         raise RuntimeError(
-            f"createComponentInstance() returned null for '{library_path}'"
-        )
-
-    cdef cpp.IModelComponent* comp_ptr = comp.release()
-
-    # The info lives in the library: it keeps the library open, and the
-    # component (deliberately never destroyed, see above) keeps the info.
-    info_wrapper = owned_by(CppModelComponentInfoWrapper.wrap(info), lib)
-    return (
-        owned_by(CppModelComponentWrapper.wrap(comp_ptr), info_wrapper),
-        info_wrapper,
-        lib,
-    )
+            f"createComponentInstance() returned null for '{library_path}'")
+    return component, info_wrapper, lib

@@ -13,9 +13,10 @@ name: Release Wheels
 #       latest GitHub release
 #
 # The tag must name the version CMakeLists.txt declares (project VERSION plus
-# HYDROCOUPLE_VERSION_SUFFIX), which is the version setup.py builds: the
-# publish job refuses a mismatch before anything is uploaded. A manual run
-# builds and uploads the artifacts without publishing.
+# HYDROCOUPLE_VERSION_SUFFIX), which is the version setup.py builds, and its
+# commit must be on main or dev: tools/check_release.py refuses anything else
+# before it is uploaded. A manual run builds and uploads the artifacts without
+# publishing.
 #
 # Publishing uses PyPI trusted publishing: the PyPI project `hydrocouple` must
 # list this repository, this workflow file and the `pypi` environment as a
@@ -44,7 +45,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build and test wheels
-        uses: pypa/cibuildwheel@v3.3.1
+        uses: pypa/cibuildwheel@v4.4.0
         with:
           package-dir: python
           output-dir: wheelhouse
@@ -74,6 +75,14 @@ jobs:
           python -m pip install --upgrade pip build
           python -m build --sdist python --outdir dist
 
+      # From the sdist alone, as pip does where there is no wheel. The options
+      # are the wheel tests' (see [tool.cibuildwheel] in python/pyproject.toml);
+      # pytest reads pythonpath relative to python/, where the ini file is.
+      - name: Install and test the sdist
+        run: |
+          python -m pip install pytest "setuptools>=77" dist/*.tar.gz
+          pytest python/tests -q -p no:cacheprovider --import-mode=importlib -o pythonpath=tests
+
       - name: Upload sdist
         uses: actions/upload-artifact@v4
         with:
@@ -93,57 +102,30 @@ jobs:
     outputs:
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          # The release check looks for the tagged commit on the branches.
+          fetch-depth: 0
+
       - name: Download distributions
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      # Every distribution must carry the tag's version (v2.0.0-beta.1 and
-      # 2.0.0b1 are the same version); the version decides pre-release.
-      - name: Check the tag against the built version
+      # The version decides pre-release or release (see the head of this file).
+      - name: Check the release
         id: version
-        shell: python
-        run: |
-          import os, pathlib, subprocess, sys
-          subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "packaging"], check=True)
-          from packaging.utils import parse_sdist_filename, parse_wheel_filename
-          from packaging.version import InvalidVersion, Version
-
-          tag = os.environ["GITHUB_REF_NAME"]
-          try:
-              expected = Version(tag.removeprefix("v"))
-          except InvalidVersion:
-              sys.exit(f"::error::tag {tag} is not a version (v2.0.0, v2.0.0-beta.1, ...)")
-          found = {}
-          for path in sorted(pathlib.Path("dist").iterdir()):
-              if path.suffix == ".whl":
-                  found[path.name] = parse_wheel_filename(path.name)[1]
-              elif path.name.endswith(".tar.gz"):
-                  found[path.name] = parse_sdist_filename(path.name)[1]
-          if not found:
-              sys.exit("::error::no distributions to publish")
-          wrong = {name: str(version) for name, version in found.items() if version != expected}
-          if wrong:
-              for name, version in wrong.items():
-                  print(f"::error::{name} is version {version}, but the tag {tag} names {expected}")
-              sys.exit("Update the version in CMakeLists.txt or move the tag.")
-          kind = "pre-release" if expected.is_prerelease else "release"
-          print(f"Publishing {expected} as a {kind}: " + ", ".join(found))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"version={expected}\n")
-              output.write(f"prerelease={'true' if expected.is_prerelease else 'false'}\n")
+        run: python3 tools/check_release.py --tag "$GITHUB_REF_NAME" --dist dist --pypi --branches origin/main origin/dev
 
       - name: Publish
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
-          # A re-run after a partial upload publishes only what is missing.
+          # Re-running the failed jobs after a partial upload publishes only
+          # what is missing. The check above refuses a file that PyPI holds
+          # with other contents, which this option would pass over.
           skip-existing: true
 
   github-release:

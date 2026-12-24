@@ -1,5 +1,9 @@
 @PACKAGE_INIT@
 
+# HydroCouple_VERSION is numeric (2.0.0) and the same for every pre-release of
+# a version; this one tells them apart (2.0.0-beta.1).
+set(@PROJECT_NAME@_FULL_VERSION "@HYDROCOUPLE_FULL_VERSION@")
+
 include("${CMAKE_CURRENT_LIST_DIR}/@PROJECT_NAME@Targets.cmake")
 
 check_required_components("@PROJECT_NAME@")

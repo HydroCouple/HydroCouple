@@ -35,6 +35,10 @@ namespace Testing {
 inline int &liveComponents() { static int n = 0; return n; }
 inline int &liveGeometries() { static int n = 0; return n; }
 inline int &liveAdaptedOutputs() { static int n = 0; return n; }
+/// Exchange items destroyed while a connection still named them: an output
+/// with consumers, a multi-input with providers. The interface says a
+/// connection is removed before either end is destroyed.
+inline int &wiredAtDestruction() { static int n = 0; return n; }
 
 // -- A real signal: slots connected, disconnected, blocked, called ------------
 
@@ -401,6 +405,11 @@ class FixtureOutput : public SignalingItem<IOutput>
 public:
     FixtureOutput(std::string id, IModelComponent *owner, IValueDefinition *value)
         : SignalingItem<IOutput>(std::move(id), owner, value) {}
+    ~FixtureOutput() override
+    {
+        if (!m_consumers.empty())
+            ++wiredAtDestruction();
+    }
 
     [[nodiscard]] std::vector<IInput *> consumers() const override { return m_consumers; }
     void addConsumer(IInput *consumer, const IIdentity *providerRole = nullptr) override
@@ -478,7 +487,14 @@ public:
     {
         ++liveAdaptedOutputs();
     }
-    ~FixtureAdaptedOutput() override { --liveAdaptedOutputs(); }
+    ~FixtureAdaptedOutput() override
+    {
+        // IOutput::addAdaptedOutput(): an adapter deregisters from its adaptee
+        // when destroyed, so the adaptee must still be alive here.
+        if (m_adaptee)
+            (void)m_adaptee->removeAdaptedOutput(this);
+        --liveAdaptedOutputs();
+    }
 
     [[nodiscard]] std::vector<IInput *> consumers() const override { return {}; }
     void addConsumer(IInput *, const IIdentity * = nullptr) override {}
@@ -688,6 +704,11 @@ class FixtureMultiInput final : public SignalingItem<IMultiInput>
 public:
     FixtureMultiInput(IModelComponent *owner, IValueDefinition *value)
         : SignalingItem<IMultiInput>("inflows", owner, value) {}
+    ~FixtureMultiInput() override
+    {
+        if (!m_providers.empty())
+            ++wiredAtDestruction();
+    }
 
     [[nodiscard]] IOutput *provider() const override
     {
@@ -705,11 +726,17 @@ public:
         return canConsume(provider, message, nullptr);
     }
     [[nodiscard]] bool canConsume(IOutput *provider, std::string &message,
-                                  const IIdentity *) const override
+                                  const IIdentity *role) const override
     {
         if (provider && provider->id() == "refused")
         {
             message = "refused by fixture";
+            return false;
+        }
+        // The only declared role is "upstream" (see providerLabels()).
+        if (role && role != &m_upstream)
+        {
+            message = "not a provider role of this input";
             return false;
         }
         message.clear();
@@ -854,7 +881,14 @@ public:
         return copy;
     }
     [[nodiscard]] std::string referenceDirectory() const override { return m_directory; }
-    void setReferenceDirectory(const std::string &directory) override { m_directory = directory; }
+    //! Throws for the one path the tests use to see a C++ exception cross a
+    //! call that returns nothing.
+    void setReferenceDirectory(const std::string &directory) override
+    {
+        if (directory == "/fixture/throws")
+            throw std::invalid_argument("the fixture refuses this reference directory");
+        m_directory = directory;
+    }
 
     // ITimeModelComponent
     [[nodiscard]] Temporal::IDateTime *currentDateTime() const override

@@ -13,8 +13,10 @@
  */
 
 #include "hydrocouple.h"
+#include "hydrocouplecomponentabi.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -23,6 +25,9 @@
 using namespace HydroCouple;
 
 namespace {
+
+// Instances alive right now; read through hc_test_live_components().
+int g_liveComponents = 0;
 
 constexpr int64_t kCells = 10;
 constexpr int kTotalSteps = 3;
@@ -153,7 +158,9 @@ public:
     explicit SineComponent(IModelComponentInfo *info) : m_info(info)
     {
         m_field = std::make_unique<SineField>(this);
+        ++g_liveComponents;
     }
+    ~SineComponent() override { --g_liveComponents; }
 
     // IDescription / IIdentity
     [[nodiscard]] const std::string &caption() const override { return m_caption; }
@@ -280,8 +287,94 @@ public:
 
 } // namespace
 
-extern "C" IModelComponentInfo *CreateComponentInfo()
+// ── Entry points ────────────────────────────────────────────────────────────
+// By default the library is published the standard way. The loader tests
+// build the other forms with -DHC_ENTRY_...; each stands for a library the
+// loader has to recognize.
+
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT int hc_test_live_components(void)
+{
+    return g_liveComponents;
+}
+
+#if defined(HC_ENTRY_LEGACY)
+// The convention before the stamp: one factory, nothing to check.
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT IModelComponentInfo *CreateComponentInfo()
 {
     static SineComponentInfo info;
     return &info;
 }
+
+#elif defined(HC_ENTRY_CUSTOM)
+// A legacy factory under a name of the author's choosing.
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT IModelComponentInfo *MakeSineInfo()
+{
+    static SineComponentInfo info;
+    return &info;
+}
+
+#elif defined(HC_ENTRY_WRONG_STAMP)
+// A library from another toolchain. Only its stamp may be called: the other
+// entry points end the process, as crossing a mismatched vtable would.
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT const char *hydrocouple_component_abi_v1(void)
+{
+    return "hc-abi/2;iface=4;cxx=other-1;stdlib=other;ptr=8";
+}
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT IComponentInfo *hydrocouple_component_info_v1(void)
+{
+    std::abort();
+}
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT IModelComponentInfo *CreateComponentInfo()
+{
+    std::abort();
+}
+
+#elif defined(HC_ENTRY_RELABELED)
+// A compatible library whose stamp names a different compiler version.
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT const char *hydrocouple_component_abi_v1(void)
+{
+    return HYDROCOUPLE_COMPONENT_ABI_STAMP ";relabeled";
+}
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT IComponentInfo *hydrocouple_component_info_v1(void)
+{
+    static SineComponentInfo info;
+    return &info;
+}
+
+#elif defined(HC_ENTRY_NULL_STAMP)
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT const char *hydrocouple_component_abi_v1(void)
+{
+    return nullptr;
+}
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT IComponentInfo *hydrocouple_component_info_v1(void)
+{
+    std::abort();
+}
+
+#elif defined(HC_ENTRY_STAMP_ONLY)
+// A matching stamp and nothing behind it.
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT const char *hydrocouple_component_abi_v1(void)
+{
+    return HYDROCOUPLE_COMPONENT_ABI_STAMP;
+}
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT IModelComponentInfo *CreateComponentInfo()
+{
+    std::abort();
+}
+
+#elif defined(HC_ENTRY_NULL_INFO)
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT const char *hydrocouple_component_abi_v1(void)
+{
+    return HYDROCOUPLE_COMPONENT_ABI_STAMP;
+}
+extern "C" HYDROCOUPLE_COMPONENT_EXPORT IComponentInfo *hydrocouple_component_info_v1(void)
+{
+    return nullptr;
+}
+
+#elif defined(HC_ENTRY_NONE)
+// A shared library that is not a component.
+
+#else
+HYDROCOUPLE_DECLARE_COMPONENT(SineComponentInfo)
+#endif

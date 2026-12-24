@@ -1,10 +1,16 @@
 name: Build and Package
 
+# Every run builds the packages and keeps them as artifacts. Only a version tag
+# pushes them to the NuGet feed: the version comes from CMakeLists.txt and the
+# feed never replaces one, so pushing from a branch would publish whichever
+# commit happened to build first as that version.
 on:
   push:
-    branches: [ "master", "dev"]
+    branches: [ "main", "dev" ]
+    tags: [ "v*" ]
   pull_request:
-    branches: [ "master"]
+    branches: [ "main", "dev" ]
+  workflow_dispatch:
 
 env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
@@ -62,6 +68,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: HydroCouple
+          # The release check looks for the tagged commit on the branches.
+          fetch-depth: 0
+
+      - name: Check the tag
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        working-directory: HydroCouple
+        shell: bash
+        run: python3 tools/check_release.py --tag "$GITHUB_REF_NAME" --branches origin/main origin/dev
       
       - name: Checkout VCPKG
         uses: actions/checkout@v4
@@ -116,15 +130,16 @@ jobs:
         with:
           nuget-version: 5.x
 
+      # A pull request from a fork gets no secrets, so no feed credentials.
       - name: Install NuGet (Windows)
-        if: ${{ matrix.os == 'windows-latest' }}
+        if: ${{ matrix.os == 'windows-latest' && github.event.pull_request.head.repo.fork != true }}
         run: |
           .$(vcpkg fetch nuget) sources add -Name github -Source ${{ env.NUGET_FEED_URL }} -UserName ${{ env.NUGET_USER_NAME }} -Password ${{ env.NUGET_API_KEY }}
           .$(vcpkg fetch nuget) setapikey ${{ env.NUGET_API_KEY }} -Source github
           .$(vcpkg fetch nuget) sources
 
-      - name: Configure NugGet (Unix like)
-        if: ${{ matrix.os != 'windows-latest' }}
+      - name: Configure NuGet (Unix like)
+        if: ${{ matrix.os != 'windows-latest' && github.event.pull_request.head.repo.fork != true }}
         working-directory: ${{ env.VCPKG_ROOT }}
         run: |
           mono `./vcpkg fetch nuget | tail -n 1` sources add -Name github -Source ${{ env.NUGET_FEED_URL }} -UserName ${{ env.NUGET_USER_NAME }} -Password ${{ env.NUGET_API_KEY }} 
@@ -140,13 +155,13 @@ jobs:
           cmake --build ${{github.workspace}}/build-${{ matrix.vcpkg_triplet }} --config ${{env.BUILD_TYPE}} --target package
       
       - name: Upload NuGet Packages (Windows)
-        if: ${{ matrix.os == 'windows-latest' }}
+        if: ${{ matrix.os == 'windows-latest' && startsWith(github.ref, 'refs/tags/v') }}
         run: |
           nuget push "${{github.workspace}}\build-${{ matrix.vcpkg_triplet }}\*.nupkg" -Source github -SkipDuplicate
 
       - name: Upload NuGet Packages (macOS)
         working-directory: ${{ env.VCPKG_ROOT }}
-        if: ${{ startsWith(matrix.os, 'macos') }}
+        if: ${{ startsWith(matrix.os, 'macos') && startsWith(github.ref, 'refs/tags/v') }}
         run: |
           mono `./vcpkg fetch nuget | tail -n 1` push "${{github.workspace}}/build-${{ matrix.vcpkg_triplet }}/*.nupkg" -Source github -SkipDuplicate
 
@@ -154,13 +169,13 @@ jobs:
       # (CERTIFICATE_VERIFY_FAILED), so Linux pushes with the .NET SDK, which uses the
       # system certificate store.
       - name: Install .NET SDK (Linux)
-        if: ${{ matrix.os == 'ubuntu-latest' }}
+        if: ${{ matrix.os == 'ubuntu-latest' && startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
 
       - name: Upload NuGet Packages (Linux)
-        if: ${{ matrix.os == 'ubuntu-latest' }}
+        if: ${{ matrix.os == 'ubuntu-latest' && startsWith(github.ref, 'refs/tags/v') }}
         run: |
           dotnet nuget push "${{github.workspace}}/build-${{ matrix.vcpkg_triplet }}/*.nupkg" --source ${{ env.NUGET_FEED_URL }} --api-key ${{ env.NUGET_API_KEY }} --skip-duplicate
 

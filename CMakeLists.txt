@@ -141,6 +141,8 @@ write_basic_package_version_file(
     ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
+    # Headers only: a package configured on x64 serves wasm32 and armv7 too.
+    ARCH_INDEPENDENT
 )
 
 install(
@@ -189,13 +191,16 @@ set(CPACK_PACKAGE_NAME ${PROJECT_NAME})
 set(CPACK_PACKAGE_VERSION ${HYDROCOUPLE_FULL_VERSION})
 set(CPACK_PACKAGE_VENDOR "hydrocouple.org")
 set(CPACK_PACKAGE_CONTACT "Caleb Buahin <caleb.buahin@gmail.com>")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "${PROJECT_DESCRIPTION}")
 
-set(CPACK_NUGET_PACKAGE_ID  ${PROJECT_NAME})
+# The package name is the NuGet package id.
 set(CPACK_NUGET_PACKAGE_NAME "${PROJECT_NAME}.${ARCHITECTURE}.${OS_NAME}")
-set(CPACK_NUGET_PACKAGE_DESCRIPTION ${CPACK_PACKAGE_DESCRIPTION_SUMMARY})
-set(CPACK_NUGET_PACKAGE_AUTHOR ${CPACK_PACKAGE_CONTACT})
-set(CPACK_NUGET_PACKAGE_LICENSE_URL "https://opensource.org/licenses/MIT")
-set(CPACK_NUGET_PACKAGE_PROJECT_URL "https://hydrocouple.org")
-set(CPACK_NUGET_PACKAGE_ICON_URL "https://github.com/HydroCouple/hydrocouple.github.io/blob/master/img/hydrocouple_logo.png")
+set(CPACK_NUGET_PACKAGE_DESCRIPTION "${PROJECT_DESCRIPTION}")
+set(CPACK_NUGET_PACKAGE_AUTHORS "Caleb Buahin")
+set(CPACK_NUGET_PACKAGE_LICENSE_EXPRESSION "MIT")
+set(CPACK_NUGET_PACKAGE_HOMEPAGE_URL "${PROJECT_HOMEPAGE_URL}")
+set(CPACK_NUGET_PACKAGE_REPOSITORY_URL "https://github.com/HydroCouple/HydroCouple.git")
+set(CPACK_NUGET_PACKAGE_REPOSITORY_TYPE "git")
+set(CPACK_NUGET_PACKAGE_ICONURL "https://raw.githubusercontent.com/HydroCouple/hydrocouple.github.io/master/img/hydrocouple_logo.png")
 
 include(CPack)

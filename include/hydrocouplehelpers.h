@@ -9,8 +9,8 @@
  * contain only pure declarations, enums, and plain aggregates, while the small
  * executable conveniences that nearly every implementer and consumer would
  * otherwise rewrite — DataKind metadata, BufferDescriptor arithmetic, the
- * lifecycle transition tables, and typed wrappers over the hyperslab API — live
- * here.
+ * lifecycle transition tables, typed wrappers over the hyperslab API, and the
+ * byte-order-aware readers and writers of a WKB byte stream — live here.
  * \details Everything here is non-normative and may be ignored, with one
  * exception: isValidComponentStatusTransition() and
  * isValidWorkflowStatusTransition() *are* the normative definition of the two
@@ -30,7 +30,13 @@
 #define HYDROCOUPLEHELPERS_H
 
 #include "hydrocouple.h"
+#include "hydrocouplespatialwkb.h"
 
+#include <bit>
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#include <span>
 #include <type_traits>
 
 /*!
@@ -412,6 +418,289 @@ namespace HydroCouple
     {
       return item.setValuesFrom(makeContiguous(const_cast<T *>(source.data()), DataKindOf<T>::kind, count), start, count);
     }
+
+    // ========================================================================
+    // Well-Known Binary: type codes and the byte stream
+    // ========================================================================
+    //
+    // The executable half of hydrocouplespatialwkb.h, which holds the type codes and the
+    // decoded structures. A WKB stream is packed: values sit at any offset, in the byte
+    // order the geometry's first byte names. Each wkbRead or wkbWrite function handles one
+    // value at \c offset and moves \c offset past it; it returns false, and leaves
+    // \c offset, its output and the buffer alone, when the bytes cannot hold the value.
+
+    /*!
+     * \brief The type code without its Z/M offset: 1 for every kind of point, 3 for every
+     * kind of polygon.
+     */
+    [[nodiscard]] constexpr uint32_t wkbBaseType(Spatial::WKB::WKBGeometryType type) noexcept
+    {
+      return static_cast<uint32_t>(type) % 1000u;
+    }
+
+    /*!
+     * \brief Whether geometries of this type carry a z-coordinate (codes 1000+ and 3000+).
+     */
+    [[nodiscard]] constexpr bool wkbHasZ(Spatial::WKB::WKBGeometryType type) noexcept
+    {
+      const uint32_t offset = static_cast<uint32_t>(type) / 1000u;
+      return offset == 1u || offset == 3u;
+    }
+
+    /*!
+     * \brief Whether geometries of this type carry a measure (codes 2000+ and 3000+).
+     */
+    [[nodiscard]] constexpr bool wkbHasM(Spatial::WKB::WKBGeometryType type) noexcept
+    {
+      const uint32_t offset = static_cast<uint32_t>(type) / 1000u;
+      return offset == 2u || offset == 3u;
+    }
+
+    /*!
+     * \brief Number of doubles in one coordinate tuple of this type: 2, 3 or 4.
+     */
+    [[nodiscard]] constexpr uint32_t wkbCoordinateDimension(Spatial::WKB::WKBGeometryType type) noexcept
+    {
+      return 2u + (wkbHasZ(type) ? 1u : 0u) + (wkbHasM(type) ? 1u : 0u);
+    }
+
+    /*!
+     * \brief Whether a code read from a stream is one of the Spatial::WKB::WKBGeometryType values.
+     * \details False for the curve types, for an EWKB code with flag bits, and for anything
+     * else this header has no structure for.
+     */
+    [[nodiscard]] constexpr bool wkbIsValidType(Spatial::WKB::WKBGeometryType type) noexcept
+    {
+      const uint32_t code = static_cast<uint32_t>(type);
+      const uint32_t base = code % 1000u;
+      return code / 1000u <= 3u && ((base >= 1u && base <= 7u) || (base >= 15u && base <= 17u));
+    }
+
+    /*!
+     * \brief The byte order of the machine: the one that needs no swapping.
+     */
+    [[nodiscard]] constexpr Spatial::WKB::WKBByteOrder wkbNativeByteOrder() noexcept
+    {
+      return std::endian::native == std::endian::big ? Spatial::WKB::WKBByteOrder::wkbXDR : Spatial::WKB::WKBByteOrder::wkbNDR;
+    }
+
+    /*!
+     * \brief Reads a 32-bit unsigned integer (a type code or a count).
+     * \param bytes the stream.
+     * \param[in,out] offset where the value starts; moved past it on success.
+     * \param order the byte order the value is stored in.
+     * \param[out] value the value read.
+     * \returns false if fewer than four bytes remain at \c offset.
+     */
+    [[nodiscard]] inline bool wkbReadUInt32(std::span<const unsigned char> bytes, std::size_t &offset,
+                                            Spatial::WKB::WKBByteOrder order, uint32_t &value) noexcept
+    {
+      if (offset > bytes.size() || bytes.size() - offset < 4)
+        return false;
+      const unsigned char *p = bytes.data() + offset;
+      uint32_t result = 0;
+      for (std::size_t i = 0; i < 4; ++i)
+        result = (result << 8) | p[order == Spatial::WKB::WKBByteOrder::wkbNDR ? 3 - i : i];
+      value = result;
+      offset += 4;
+      return true;
+    }
+
+    /*!
+     * \brief Reads an IEEE 754 double (one coordinate).
+     * \param bytes the stream.
+     * \param[in,out] offset where the value starts; moved past it on success.
+     * \param order the byte order the value is stored in.
+     * \param[out] value the value read.
+     * \returns false if fewer than eight bytes remain at \c offset.
+     */
+    [[nodiscard]] inline bool wkbReadDouble(std::span<const unsigned char> bytes, std::size_t &offset,
+                                            Spatial::WKB::WKBByteOrder order, double &value) noexcept
+    {
+      if (offset > bytes.size() || bytes.size() - offset < 8)
+        return false;
+      const unsigned char *p = bytes.data() + offset;
+      uint64_t bits = 0;
+      for (std::size_t i = 0; i < 8; ++i)
+        bits = (bits << 8) | p[order == Spatial::WKB::WKBByteOrder::wkbNDR ? 7 - i : i];
+      std::memcpy(&value, &bits, sizeof(double));
+      offset += 8;
+      return true;
+    }
+
+    /*!
+     * \brief Reads the header of a geometry: its byte order, then its type code.
+     * \param bytes the stream.
+     * \param[in,out] offset where the geometry starts; moved to its first count or
+     * coordinate on success.
+     * \param[out] order the geometry's byte order, to pass to the reads that follow.
+     * \param[out] type the geometry's type code, as stored. Check it with wkbIsValidType()
+     * before trusting it.
+     * \returns false if fewer than Spatial::WKB::WKBHeaderSize bytes remain, or the first byte is not a
+     * byte order.
+     */
+    [[nodiscard]] inline bool wkbReadHeader(std::span<const unsigned char> bytes, std::size_t &offset,
+                                            Spatial::WKB::WKBByteOrder &order, Spatial::WKB::WKBGeometryType &type) noexcept
+    {
+      if (offset > bytes.size() || bytes.size() - offset < Spatial::WKB::WKBHeaderSize)
+        return false;
+      const unsigned char first = bytes[offset];
+      if (first > 1)
+        return false;
+      const Spatial::WKB::WKBByteOrder stored = static_cast<Spatial::WKB::WKBByteOrder>(first);
+      std::size_t next = offset + 1;
+      uint32_t code = 0;
+      if (!wkbReadUInt32(bytes, next, stored, code))
+        return false;
+      order = stored;
+      type = static_cast<Spatial::WKB::WKBGeometryType>(code);
+      offset = next;
+      return true;
+    }
+
+    /*!
+     * \brief Reads a run of coordinate tuples into an array of Point, PointZ, PointM or
+     * PointZM.
+     * \param bytes the stream.
+     * \param[in,out] offset where the first coordinate starts; moved past the last on success.
+     * \param order the byte order of the geometry the tuples belong to.
+     * \param[out] points receives \c count tuples; may be null when \c count is 0.
+     * \param count number of tuples, as read from the stream. It is checked against the
+     * bytes that remain before anything is written, so a count from a damaged stream
+     * cannot run past the end.
+     * \returns false if the stream holds fewer than \c count tuples at \c offset.
+     */
+    template <typename PointType>
+    [[nodiscard]] inline bool wkbReadPoints(std::span<const unsigned char> bytes, std::size_t &offset,
+                                            Spatial::WKB::WKBByteOrder order, PointType *points, uint32_t count) noexcept
+    {
+      static_assert(std::is_trivially_copyable_v<PointType> && sizeof(PointType) % sizeof(double) == 0 &&
+                        sizeof(PointType) >= 2 * sizeof(double) && sizeof(PointType) <= 4 * sizeof(double),
+                    "PointType must be Point, PointZ, PointM or PointZM");
+      constexpr std::size_t dimension = sizeof(PointType) / sizeof(double);
+      if (offset > bytes.size() || (bytes.size() - offset) / (8 * dimension) < count)
+        return false;
+      if (count > 0 && !points)
+        return false;
+      std::size_t next = offset;
+      for (uint32_t i = 0; i < count; ++i)
+      {
+        double tuple[4] = {};
+        for (std::size_t d = 0; d < dimension; ++d)
+        {
+          if (!wkbReadDouble(bytes, next, order, tuple[d]))
+            return false;
+        }
+        std::memcpy(points + i, tuple, sizeof(PointType));
+      }
+      offset = next;
+      return true;
+    }
+
+    /*!
+     * \brief Writes a 32-bit unsigned integer (a type code or a count).
+     * \param bytes the buffer to write into.
+     * \param[in,out] offset where to write; moved past the value on success.
+     * \param order the byte order to store the value in.
+     * \param value the value.
+     * \returns false if fewer than four bytes remain at \c offset.
+     */
+    [[nodiscard]] inline bool wkbWriteUInt32(std::span<unsigned char> bytes, std::size_t &offset,
+                                             Spatial::WKB::WKBByteOrder order, uint32_t value) noexcept
+    {
+      if (offset > bytes.size() || bytes.size() - offset < 4)
+        return false;
+      unsigned char *p = bytes.data() + offset;
+      for (std::size_t i = 0; i < 4; ++i)
+        p[order == Spatial::WKB::WKBByteOrder::wkbNDR ? i : 3 - i] = static_cast<unsigned char>((value >> (8 * i)) & 0xFFu);
+      offset += 4;
+      return true;
+    }
+
+    /*!
+     * \brief Writes an IEEE 754 double (one coordinate).
+     * \param bytes the buffer to write into.
+     * \param[in,out] offset where to write; moved past the value on success.
+     * \param order the byte order to store the value in.
+     * \param value the value.
+     * \returns false if fewer than eight bytes remain at \c offset.
+     */
+    [[nodiscard]] inline bool wkbWriteDouble(std::span<unsigned char> bytes, std::size_t &offset,
+                                             Spatial::WKB::WKBByteOrder order, double value) noexcept
+    {
+      if (offset > bytes.size() || bytes.size() - offset < 8)
+        return false;
+      uint64_t bits = 0;
+      std::memcpy(&bits, &value, sizeof(double));
+      unsigned char *p = bytes.data() + offset;
+      for (std::size_t i = 0; i < 8; ++i)
+        p[order == Spatial::WKB::WKBByteOrder::wkbNDR ? i : 7 - i] = static_cast<unsigned char>((bits >> (8 * i)) & 0xFFu);
+      offset += 8;
+      return true;
+    }
+
+    /*!
+     * \brief Writes the header of a geometry: its byte order, then its type code.
+     * \param bytes the buffer to write into.
+     * \param[in,out] offset where the geometry starts; moved past the header on success.
+     * \param order the byte order of the geometry, used for the type code and to be used
+     * for everything written after it.
+     * \param type the geometry's type code.
+     * \returns false if fewer than Spatial::WKB::WKBHeaderSize bytes remain at \c offset.
+     */
+    [[nodiscard]] inline bool wkbWriteHeader(std::span<unsigned char> bytes, std::size_t &offset,
+                                             Spatial::WKB::WKBByteOrder order, Spatial::WKB::WKBGeometryType type) noexcept
+    {
+      if (offset > bytes.size() || bytes.size() - offset < Spatial::WKB::WKBHeaderSize)
+        return false;
+      bytes[offset] = static_cast<unsigned char>(order);
+      std::size_t next = offset + 1;
+      if (!wkbWriteUInt32(bytes, next, order, static_cast<uint32_t>(type)))
+        return false;
+      offset = next;
+      return true;
+    }
+
+    /*!
+     * \brief Writes a run of coordinate tuples from an array of Point, PointZ, PointM or
+     * PointZM.
+     * \param bytes the buffer to write into.
+     * \param[in,out] offset where to write; moved past the last coordinate on success.
+     * \param order the byte order of the geometry the tuples belong to.
+     * \param points \c count tuples; may be null when \c count is 0.
+     * \param count number of tuples.
+     * \returns false, having written nothing, if the buffer cannot hold \c count tuples at
+     * \c offset.
+     */
+    template <typename PointType>
+    [[nodiscard]] inline bool wkbWritePoints(std::span<unsigned char> bytes, std::size_t &offset,
+                                             Spatial::WKB::WKBByteOrder order, const PointType *points, uint32_t count) noexcept
+    {
+      static_assert(std::is_trivially_copyable_v<PointType> && sizeof(PointType) % sizeof(double) == 0 &&
+                        sizeof(PointType) >= 2 * sizeof(double) && sizeof(PointType) <= 4 * sizeof(double),
+                    "PointType must be Point, PointZ, PointM or PointZM");
+      constexpr std::size_t dimension = sizeof(PointType) / sizeof(double);
+      if (offset > bytes.size() || (bytes.size() - offset) / (8 * dimension) < count)
+        return false;
+      if (count > 0 && !points)
+        return false;
+      std::size_t next = offset;
+      for (uint32_t i = 0; i < count; ++i)
+      {
+        double tuple[4] = {};
+        std::memcpy(tuple, points + i, sizeof(PointType));
+        for (std::size_t d = 0; d < dimension; ++d)
+        {
+          if (!wkbWriteDouble(bytes, next, order, tuple[d]))
+            return false;
+        }
+      }
+      offset = next;
+      return true;
+    }
+
+    static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8,
+                  "WKB coordinates are IEEE 754 binary64 values");
   }
 }
 

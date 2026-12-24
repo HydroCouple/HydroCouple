@@ -12,7 +12,7 @@ name: Documentation
 
 on:
   push:
-    branches: [ "master", "dev" ]
+    branches: [ "main", "dev" ]
     tags: [ "v*.*.*" ]
     paths:
       - 'docs/**'
@@ -22,7 +22,7 @@ on:
       - '**/*.md'
       - '.github/workflows/build_docs.yml'
   pull_request:
-    branches: [ "master" ]
+    branches: [ "main", "dev" ]
     paths:
       - 'docs/**'
       - 'python/docs/**'
@@ -114,7 +114,7 @@ jobs:
     needs: [build_python_docs, build_doxygen_docs]
     if: |
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-      && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev')
+      && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     permissions:
       contents: read
       id-token: write

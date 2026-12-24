@@ -37,6 +37,7 @@
  */
 
 #include "hydrocouple.h"
+#include "hydrocouplecomponentabi.h"
 
 #include <cstdio>
 #include <cstring>
@@ -635,8 +636,4 @@ public:
 
 } // namespace
 
-extern "C" IModelComponentInfo *CreateComponentInfo()
-{
-    static ReservoirInfo info;
-    return &info;
-}
+HYDROCOUPLE_DECLARE_COMPONENT(ReservoirInfo)

@@ -1528,6 +1528,22 @@ class IMultiInput(IInput):
     Mirrors C++ ``IMultiInput``.
     """
 
+    @abstractmethod
+    def can_consume(self, provider: IOutput,
+                    provider_role_identifier: Optional[IIdentity] = None
+                    ) -> tuple[bool, str]:
+        """Whether this input can consume the given provider in a role.
+
+        Mirrors both C++ ``canConsume`` overloads: with no role it is the
+        inherited :meth:`IInput.can_consume` question, and with a role (one
+        of :attr:`provider_labels`) it is the role-aware one that
+        :meth:`IOutput.add_consumer` asks before calling
+        :meth:`add_provider`.
+
+        :returns: ``(ok, message)``.
+        """
+        raise NotImplementedError
+
     @property
     @abstractmethod
     def provider_labels(self) -> list[IIdentity]:

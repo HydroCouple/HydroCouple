@@ -110,10 +110,12 @@ DEFINE_MACROS = [("NPY_NO_DEPRECATED_API", "NPY_1_7_API_VERSION")]
 # ---------------------------------------------------------------------------
 
 
-def _ext(name: str) -> Extension:
+def _ext(name: str, *extra_sources: str) -> Extension:
     return Extension(
         f"_hydrocouple.{name}",
-        sources=[os.path.join("_hydrocouple", f"{name}.pyx")],
+        sources=[os.path.join("_hydrocouple", f"{name}.pyx"),
+                 *(os.path.join("_hydrocouple", "src", source)
+                   for source in extra_sources)],
         include_dirs=INCLUDE_DIRS,
         define_macros=DEFINE_MACROS,
         language="c++",
@@ -123,7 +125,8 @@ def _ext(name: str) -> Extension:
 
 
 EXTENSIONS = [
-    _ext("_core"),
+    # dynamic_library.cpp: the loader's dlopen / LoadLibrary half.
+    _ext("_core", "dynamic_library.cpp"),
     _ext("_temporal"),
     _ext("_spatial"),
     _ext("_spatiotemporal"),

@@ -127,6 +127,18 @@ Wrappers follow three rules:
   component, the component info and the loaded library. Objects C++ creates
   for the caller — a buffered geometry, a new component instance, a new
   adapted output — are owned by their wrapper and destroyed with it.
+- **A connection keeps both ends alive.** `add_consumer`, `set_provider`,
+  `add_provider`, `add_adapted_output`, `add_model_component` and the
+  `workflow` setter give one C++ object a pointer to another, so each end is
+  kept until the matching `remove_*` call (or `None`). Connected components
+  that nothing refers to any more are freed together by the garbage
+  collector, which removes the connection first, as the interface's
+  teardown order requires; they are not destroyed the moment the last name
+  goes away. An adapted output also keeps the output it was created over.
+- **An array over C++ memory keeps its source alive and is read-only.**
+  `times`, `interface_elevations`, the mesh-view and grid arrays are
+  zero-copy views; each holds the wrapper it was read from, and NumPy
+  refuses to make one writable.
 - **`connect(slot)` reaches the signal the ABC documents.** On a component
   the slot receives an `IComponentStatusChangeEventArgs`; on a workflow an
   `IWorkflowComponentStatusChangeEventArgs`; on a data item an
@@ -166,7 +178,7 @@ transport implementations are SDK territory.
 
 ## Installing
 
-Released versions are published to PyPI as wheels for CPython 3.10–3.13 on
+Released versions are published to PyPI as wheels for CPython 3.10–3.15 on
 Linux (x86_64, aarch64), macOS (x86_64, arm64) and Windows (x86_64):
 
 ```bash
@@ -175,8 +187,26 @@ pip install hydrocouple
 
 A C++ component loaded through the bindings must be built with the same
 toolchain as the wheel's extension (GCC/libstdc++ on Linux, Apple Clang/libc++
-on macOS, MSVC on Windows): the loader compares the component's ABI stamp and
-refuses a mismatch.
+on macOS, MSVC on Windows). `hydrocouple.loader.load()` checks this the way
+`hydrocouplecomponentabi.h` lays out:
+
+- A library declared with `HYDROCOUPLE_DECLARE_COMPONENT(MyComponentInfo)`
+  carries an ABI stamp. The loader compares it with the extension's own
+  (`hydrocouple.loader.host_abi_stamp()`) before it calls anything that
+  returns a C++ object, and raises `ComponentAbiError` when they differ.
+- The stamp names the compiler's major version (`cxx=clang-21`), so a
+  component built with a different major version of the same compiler is
+  refused although it would work. `load(path, allow_abi_mismatch=True)`
+  loads it with a warning; a library from a truly different toolchain
+  crashes the interpreter, so use it only when you know the two match.
+- A library with no stamp, exporting only the older `CreateComponentInfo`,
+  loads with a `ComponentAbiWarning`, because nothing about it can be
+  checked. `load(path, require_stamp=True)` refuses it instead.
+
+`load()` returns a model component or, for a workflow library, a workflow.
+The component is owned by its wrapper and destroyed with it, and it keeps
+its library open: the library is closed after the last object from it is
+gone.
 
 ## Building
 

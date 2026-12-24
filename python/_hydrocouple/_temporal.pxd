@@ -49,33 +49,33 @@ cdef extern from "hydrocoupletemporal.h" namespace "HydroCouple::Temporal":
         Linear
 
     cdef cppclass IDateTime(cpp.IPropertyChanged):
-        double julianDay() const
-        double modifiedJulianDay() const
-        double serialDate() const
+        double julianDay() except + nogil const
+        double modifiedJulianDay() except + nogil const
+        double serialDate() except + nogil const
 
     cdef cppclass ITimeSpan(IDateTime):
-        double duration() const
-        double endJulianDay() const
+        double duration() except + nogil const
+        double endJulianDay() except + nogil const
 
     cdef cppclass ITimeModelComponent(cpp.IModelComponent):
-        IDateTime* currentDateTime() const
-        ITimeSpan* simulationPeriod() const
-        double nextDateTimeJulianDay() const
+        IDateTime* currentDateTime() except + nogil const
+        ITimeSpan* simulationPeriod() except + nogil const
+        double nextDateTimeJulianDay() except + nogil const
 
     cdef cppclass ITimeSeriesComponentDataItem(cpp.IComponentDataItem):
-        const IDateTime* time(int64_t timeIndex) const
-        int64_t timeCount() const
-        const_double_span times() const
-        ITimeSpan* timeSpan() const
-        cpp.IDimension* timeDimension() const
-        TimeKind timeKind() const
-        double intervalLength() const
-        TimeInterpolation timeInterpolation() const
-        TimeExtrapolation timeExtrapolation() const
+        const IDateTime* time(int64_t timeIndex) except + nogil const
+        int64_t timeCount() except + nogil const
+        const_double_span times() except + nogil const
+        ITimeSpan* timeSpan() except + nogil const
+        cpp.IDimension* timeDimension() except + nogil const
+        TimeKind timeKind() except + nogil const
+        double intervalLength() except + nogil const
+        TimeInterpolation timeInterpolation() except + nogil const
+        TimeExtrapolation timeExtrapolation() except + nogil const
 
     cdef cppclass ITimeIdBasedComponentDataItem(ITimeSeriesComponentDataItem):
-        vector[string] identifiers() const
-        cpp.IDimension* identifierDimension() const
+        vector[string] identifiers() except + nogil const
+        cpp.IDimension* identifierDimension() except + nogil const
 
 
 cdef extern from "interface_casts.h" namespace "HydroCouple::Python":

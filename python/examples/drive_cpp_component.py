@@ -18,8 +18,9 @@ from hydrocouple.loader import load
 
 
 def main(library_path: str) -> int:
-    component, info, handle = load(library_path)
+    component, info, library = load(library_path)
     print(f"loaded '{info.caption}' v{info.version} by {info.developer}")
+    print(f"ABI stamp: {library.abi_stamp}")
 
     component.initialize()
     messages = component.validate()

@@ -25,50 +25,41 @@ from _hydrocouple._core cimport (
     CppIdentityWrapper,
     bind_data_item,
     bind_identity,
+    check_wrap_token,
     fill_host_descriptor,
     owned_by,
+    readonly_view,
     wrap_dimension,
+    wrap_token,
 )
 cimport _hydrocouple._spatial as sp
 
+cimport cython
 import numpy as np
 cimport numpy as cnp
 
 cnp.import_array()
 
 
+# The wrapper classes that hold an ``_owner`` are declared no_gc_clear, like
+# those in _core: the garbage collector must never empty a wrapper's owner
+# while the C++ object that depends on it is still alive.
+
 # ---------------------------------------------------------------------------
-# span -> read-only ndarray helpers (zero-copy)
+# span -> read-only ndarray helpers (zero-copy). ``owner`` is the wrapper the
+# span was read through; the array keeps it alive (see readonly_view).
 # ---------------------------------------------------------------------------
 
-cdef object _f64_view(sp.span_const_double span):
-    cdef size_t n = span.size()
-    if n == 0:
-        return np.empty(0, dtype=np.float64)
-    cdef double[::1] mv = <double[:n]>(<double*>span.data())
-    arr = np.asarray(mv)
-    arr.flags.writeable = False
-    return arr
+cdef object _f64_view(sp.span_const_double span, object owner):
+    return readonly_view(span.data(), span.size(), cnp.NPY_FLOAT64, owner)
 
 
-cdef object _i64_view(sp.span_const_int64 span):
-    cdef size_t n = span.size()
-    if n == 0:
-        return np.empty(0, dtype=np.int64)
-    cdef int64_t[::1] mv = <int64_t[:n]>(<int64_t*>span.data())
-    arr = np.asarray(mv)
-    arr.flags.writeable = False
-    return arr
+cdef object _i64_view(sp.span_const_int64 span, object owner):
+    return readonly_view(span.data(), span.size(), cnp.NPY_INT64, owner)
 
 
-cdef object _u8_view(sp.span_const_uint8 span):
-    cdef size_t n = span.size()
-    if n == 0:
-        return np.empty(0, dtype=np.uint8)
-    cdef uint8_t[::1] mv = <uint8_t[:n]>(<uint8_t*>span.data())
-    arr = np.asarray(mv)
-    arr.flags.writeable = False
-    return arr
+cdef object _u8_view(sp.span_const_uint8 span, object owner):
+    return readonly_view(span.data(), span.size(), cnp.NPY_UINT8, owner)
 
 
 cdef object _distance_units(cpp.IUnit_DistanceUnits units):
@@ -80,6 +71,7 @@ cdef object _distance_units(cpp.IUnit_DistanceUnits units):
 # SRS / envelope
 # ---------------------------------------------------------------------------
 
+@cython.no_gc_clear
 cdef class CppSpatialReferenceSystemWrapper:
     """Wrapper around a C++ ``Spatial::ISpatialReferenceSystem`` pointer,
     horizontal and vertical."""
@@ -87,7 +79,8 @@ cdef class CppSpatialReferenceSystemWrapper:
     cdef sp.ISpatialReferenceSystem* _ptr
     cdef object _owner
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
+        check_wrap_token(self, args, kwargs)
         self._ptr = NULL
 
     @property
@@ -138,19 +131,21 @@ cdef object _wrap_srs(sp.ISpatialReferenceSystem* ptr, object owner):
         return None
     cdef CppSpatialReferenceSystemWrapper obj = (
         CppSpatialReferenceSystemWrapper.__new__(
-            CppSpatialReferenceSystemWrapper))
+            CppSpatialReferenceSystemWrapper, wrap_token()))
     obj._ptr = ptr
     obj._owner = owner
     return obj
 
 
+@cython.no_gc_clear
 cdef class CppEnvelopeWrapper:
     """Wrapper around a C++ ``Spatial::IEnvelope`` pointer."""
 
     cdef sp.IEnvelope* _ptr
     cdef object _owner
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
+        check_wrap_token(self, args, kwargs)
         self._ptr = NULL
 
     @property
@@ -188,7 +183,7 @@ cdef object _wrap_envelope(sp.IEnvelope* ptr, object owner):
     if ptr == NULL:
         return None
     cdef CppEnvelopeWrapper obj = CppEnvelopeWrapper.__new__(
-        CppEnvelopeWrapper)
+        CppEnvelopeWrapper, wrap_token())
     obj._ptr = ptr
     obj._owner = owner
     return obj
@@ -213,6 +208,7 @@ cdef object _owned_geometry(sp.IGeometry* made):
     return _wrap_geometry(made, None, True)
 
 
+@cython.no_gc_clear
 cdef class CppGeometryWrapper:
     """Wrapper around a C++ ``Spatial::IGeometry`` pointer.
 
@@ -223,7 +219,8 @@ cdef class CppGeometryWrapper:
     cdef unique_ptr[sp.IGeometry] _owned
     cdef object _owner
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
+        check_wrap_token(self, args, kwargs)
         self._gptr = NULL
 
     def __dealloc__(self):
@@ -784,7 +781,7 @@ cdef object _wrap_geometry(sp.IGeometry* g, object owner, bint owned):
     if g == NULL:
         return None
     cls = _geometry_class(g)
-    cdef CppGeometryWrapper obj = cls.__new__(cls)
+    cdef CppGeometryWrapper obj = cls.__new__(cls, wrap_token())
     _bind_geometry(obj, g)
     obj._owner = owner
     if owned:
@@ -796,13 +793,15 @@ cdef object _wrap_geometry(sp.IGeometry* g, object owner, bint owned):
 # Quad-edge topology
 # ---------------------------------------------------------------------------
 
+@cython.no_gc_clear
 cdef class CppEdgeWrapper:
     """Wrapper around a C++ ``Spatial::IEdge`` pointer (quad-edge)."""
 
     cdef sp.IEdge* _ptr
     cdef object _owner
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
+        check_wrap_token(self, args, kwargs)
         self._ptr = NULL
 
     def __eq__(self, other):
@@ -907,7 +906,7 @@ cdef class CppEdgeWrapper:
 cdef object _wrap_edge(sp.IEdge* ptr, object owner):
     if ptr == NULL:
         return None
-    cdef CppEdgeWrapper obj = CppEdgeWrapper.__new__(CppEdgeWrapper)
+    cdef CppEdgeWrapper obj = CppEdgeWrapper.__new__(CppEdgeWrapper, wrap_token())
     obj._ptr = ptr
     obj._owner = owner
     return obj
@@ -917,6 +916,7 @@ cdef object _wrap_edge(sp.IEdge* ptr, object owner):
 # Bulk mesh view
 # ---------------------------------------------------------------------------
 
+@cython.no_gc_clear
 cdef class CppMeshViewWrapper:
     """Wrapper around a C++ ``Spatial::IMeshView`` pointer.
 
@@ -927,7 +927,8 @@ cdef class CppMeshViewWrapper:
     cdef const sp.IMeshView* _ptr
     cdef object _owner
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
+        check_wrap_token(self, args, kwargs)
         self._ptr = NULL
 
     @property
@@ -948,84 +949,84 @@ cdef class CppMeshViewWrapper:
     @property
     def node_x(self):
         """x coordinates of all nodes (float64, read-only, zero-copy)."""
-        return _f64_view(self._ptr.nodeX())
+        return _f64_view(self._ptr.nodeX(), self)
 
     @property
     def node_y(self):
         """y coordinates of all nodes (float64, read-only, zero-copy)."""
-        return _f64_view(self._ptr.nodeY())
+        return _f64_view(self._ptr.nodeY(), self)
 
     @property
     def node_z(self):
         """z coordinates of all nodes; empty for a 2D mesh."""
-        return _f64_view(self._ptr.nodeZ())
+        return _f64_view(self._ptr.nodeZ(), self)
 
     @property
     def face_node_offsets(self):
         """CSR row offsets into :attr:`face_nodes` (int64)."""
-        return _i64_view(self._ptr.faceNodeOffsets())
+        return _i64_view(self._ptr.faceNodeOffsets(), self)
 
     @property
     def face_nodes(self):
         """Concatenated node indexes of all faces (int64)."""
-        return _i64_view(self._ptr.faceNodes())
+        return _i64_view(self._ptr.faceNodes(), self)
 
     @property
     def edge_nodes(self):
         """Node index pairs of all edges (int64, ``2 * edge_count``)."""
-        return _i64_view(self._ptr.edgeNodes())
+        return _i64_view(self._ptr.edgeNodes(), self)
 
     @property
     def face_edge_offsets(self):
         """CSR row offsets into :attr:`face_edges` (int64)."""
-        return _i64_view(self._ptr.faceEdgeOffsets())
+        return _i64_view(self._ptr.faceEdgeOffsets(), self)
 
     @property
     def face_edges(self):
         """Concatenated edge indexes of all faces (int64)."""
-        return _i64_view(self._ptr.faceEdges())
+        return _i64_view(self._ptr.faceEdges(), self)
 
     @property
     def edge_faces(self):
         """Left/right face of every edge (int64, ``2 * edge_count``); -1 marks the outside."""
-        return _i64_view(self._ptr.edgeFaces())
+        return _i64_view(self._ptr.edgeFaces(), self)
 
     @property
     def face_x(self):
         """x of every face's representative point; empty if the producer holds none."""
-        return _f64_view(self._ptr.faceX())
+        return _f64_view(self._ptr.faceX(), self)
 
     @property
     def face_y(self):
         """y of every face's representative point; empty if the producer holds none."""
-        return _f64_view(self._ptr.faceY())
+        return _f64_view(self._ptr.faceY(), self)
 
     @property
     def face_areas(self):
         """Plan area of every face; empty if the producer holds none."""
-        return _f64_view(self._ptr.faceAreas())
+        return _f64_view(self._ptr.faceAreas(), self)
 
     @property
     def edge_lengths(self):
         """Length of every edge; empty if the producer holds none."""
-        return _f64_view(self._ptr.edgeLengths())
+        return _f64_view(self._ptr.edgeLengths(), self)
 
     @property
     def edge_normal_x(self):
         """x of every edge's unit normal (left face to right face); empty if not held."""
-        return _f64_view(self._ptr.edgeNormalX())
+        return _f64_view(self._ptr.edgeNormalX(), self)
 
     @property
     def edge_normal_y(self):
         """y of every edge's unit normal; empty if not held."""
-        return _f64_view(self._ptr.edgeNormalY())
+        return _f64_view(self._ptr.edgeNormalY(), self)
 
 
 cdef object _wrap_mesh_view(const sp.IMeshView* ptr, object owner):
     if ptr == NULL:
         return None
     cdef CppMeshViewWrapper obj = CppMeshViewWrapper.__new__(
-        CppMeshViewWrapper)
+        CppMeshViewWrapper, wrap_token())
     obj._ptr = ptr
     obj._owner = owner
     return obj
@@ -1040,7 +1041,7 @@ cdef class CppNetworkWrapper(CppIdentityWrapper):
 
     cdef sp.INetwork* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @property
@@ -1071,7 +1072,7 @@ cdef class CppNetworkWrapper(CppIdentityWrapper):
 cdef object _wrap_network(sp.INetwork* ptr, object owner):
     if ptr == NULL:
         return None
-    cdef CppNetworkWrapper obj = CppNetworkWrapper.__new__(CppNetworkWrapper)
+    cdef CppNetworkWrapper obj = CppNetworkWrapper.__new__(CppNetworkWrapper, wrap_token())
     obj._ptr = ptr
     bind_identity(obj, <cpp.IIdentity*>ptr)
     return owned_by(obj, owner)
@@ -1086,7 +1087,7 @@ cdef class CppRasterWrapper(CppIdentityWrapper):
 
     cdef sp.IRaster* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @property
@@ -1134,7 +1135,7 @@ cdef class CppRasterBandWrapper(CppIdentityWrapper):
 
     cdef sp.IRasterBand* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @property
@@ -1153,7 +1154,7 @@ cdef class CppRasterBandWrapper(CppIdentityWrapper):
         cdef sp.IRaster* raster = self._ptr.raster()
         if raster == NULL:
             return None
-        cdef CppRasterWrapper obj = CppRasterWrapper.__new__(CppRasterWrapper)
+        cdef CppRasterWrapper obj = CppRasterWrapper.__new__(CppRasterWrapper, wrap_token())
         obj._ptr = raster
         bind_identity(obj, <cpp.IIdentity*>raster)
         return owned_by(obj, self)
@@ -1203,7 +1204,7 @@ cdef object _wrap_band(sp.IRasterBand* ptr, object owner):
     if ptr == NULL:
         return None
     cdef CppRasterBandWrapper obj = CppRasterBandWrapper.__new__(
-        CppRasterBandWrapper)
+        CppRasterBandWrapper, wrap_token())
     obj._ptr = ptr
     bind_identity(obj, <cpp.IIdentity*>ptr)
     return owned_by(obj, owner)
@@ -1212,7 +1213,7 @@ cdef object _wrap_band(sp.IRasterBand* ptr, object owner):
 cdef object _wrap_raster(sp.IRaster* ptr, object owner):
     if ptr == NULL:
         return None
-    cdef CppRasterWrapper obj = CppRasterWrapper.__new__(CppRasterWrapper)
+    cdef CppRasterWrapper obj = CppRasterWrapper.__new__(CppRasterWrapper, wrap_token())
     obj._ptr = ptr
     bind_identity(obj, <cpp.IIdentity*>ptr)
     return owned_by(obj, owner)
@@ -1227,7 +1228,7 @@ cdef class CppRegularGrid2DWrapper(CppIdentityWrapper):
 
     cdef sp.IRegularGrid2D* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @property
@@ -1264,13 +1265,13 @@ cdef class CppRegularGrid2DWrapper(CppIdentityWrapper):
     @property
     def node_xs(self):
         """Bulk x coordinates, row-major ``[y][x]`` (zero-copy)."""
-        return _f64_view(self._ptr.nodeXs()).reshape(
+        return _f64_view(self._ptr.nodeXs(), self).reshape(
             self._ptr.numYNodes(), self._ptr.numXNodes())
 
     @property
     def node_ys(self):
         """Bulk y coordinates, row-major ``[y][x]`` (zero-copy)."""
-        return _f64_view(self._ptr.nodeYs()).reshape(
+        return _f64_view(self._ptr.nodeYs(), self).reshape(
             self._ptr.numYNodes(), self._ptr.numXNodes())
 
     def is_active(self, int64_t x_cell_index, int64_t y_cell_index) -> bool:
@@ -1280,7 +1281,7 @@ cdef class CppRegularGrid2DWrapper(CppIdentityWrapper):
     @property
     def active_cells(self):
         """Bulk activity mask of all cells, row-major ``[y][x]`` (uint8)."""
-        return _u8_view(self._ptr.activeCells()).reshape(
+        return _u8_view(self._ptr.activeCells(), self).reshape(
             self._ptr.numYNodes() - 1, self._ptr.numXNodes() - 1)
 
 
@@ -1289,7 +1290,7 @@ cdef class CppRegularGrid3DWrapper(CppIdentityWrapper):
 
     cdef sp.IRegularGrid3D* _ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @property
@@ -1337,19 +1338,19 @@ cdef class CppRegularGrid3DWrapper(CppIdentityWrapper):
     @property
     def node_xs(self):
         """Bulk x coordinates, row-major ``[y][x]`` (zero-copy)."""
-        return _f64_view(self._ptr.nodeXs()).reshape(
+        return _f64_view(self._ptr.nodeXs(), self).reshape(
             self._ptr.numYNodes(), self._ptr.numXNodes())
 
     @property
     def node_ys(self):
         """Bulk y coordinates, row-major ``[y][x]`` (zero-copy)."""
-        return _f64_view(self._ptr.nodeYs()).reshape(
+        return _f64_view(self._ptr.nodeYs(), self).reshape(
             self._ptr.numYNodes(), self._ptr.numXNodes())
 
     @property
     def node_zs(self):
         """Bulk z coordinates, row-major ``[z][y][x]`` (zero-copy)."""
-        return _f64_view(self._ptr.nodeZs()).reshape(
+        return _f64_view(self._ptr.nodeZs(), self).reshape(
             self._ptr.numZNodes(), self._ptr.numYNodes(),
             self._ptr.numXNodes())
 
@@ -1362,7 +1363,7 @@ cdef class CppRegularGrid3DWrapper(CppIdentityWrapper):
     def active_cells(self):
         """Bulk activity mask of all cells, row-major ``[z][y][x]``
         (uint8)."""
-        return _u8_view(self._ptr.activeCells()).reshape(
+        return _u8_view(self._ptr.activeCells(), self).reshape(
             self._ptr.numZNodes() - 1, self._ptr.numYNodes() - 1,
             self._ptr.numXNodes() - 1)
 
@@ -1371,7 +1372,7 @@ cdef object _wrap_grid2d(sp.IRegularGrid2D* ptr, object owner):
     if ptr == NULL:
         return None
     cdef CppRegularGrid2DWrapper obj = CppRegularGrid2DWrapper.__new__(
-        CppRegularGrid2DWrapper)
+        CppRegularGrid2DWrapper, wrap_token())
     obj._ptr = ptr
     bind_identity(obj, <cpp.IIdentity*>ptr)
     return owned_by(obj, owner)
@@ -1381,7 +1382,7 @@ cdef object _wrap_grid3d(sp.IRegularGrid3D* ptr, object owner):
     if ptr == NULL:
         return None
     cdef CppRegularGrid3DWrapper obj = CppRegularGrid3DWrapper.__new__(
-        CppRegularGrid3DWrapper)
+        CppRegularGrid3DWrapper, wrap_token())
     obj._ptr = ptr
     bind_identity(obj, <cpp.IIdentity*>ptr)
     return owned_by(obj, owner)
@@ -1391,6 +1392,7 @@ cdef object _wrap_grid3d(sp.IRegularGrid3D* ptr, object owner):
 # Vertical structure: coordinates, layering, cross-sections
 # ---------------------------------------------------------------------------
 
+@cython.no_gc_clear
 cdef class CppVerticalCoordinateWrapper:
     """Wrapper around a C++ ``Spatial::IVerticalCoordinate`` pointer.
 
@@ -1404,7 +1406,8 @@ cdef class CppVerticalCoordinateWrapper:
     cdef sp.IVerticalCoordinate* _ptr
     cdef object _owner
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
+        check_wrap_token(self, args, kwargs)
         self._ptr = NULL
 
     @property
@@ -1450,14 +1453,14 @@ cdef class CppVerticalCoordinateWrapper:
                 f"interfaceElevations() returned {span.size()} values; "
                 f"columnCount() * (layerCount() + 1) is "
                 f"{columns * interfaces}")
-        return _f64_view(span).reshape(columns, interfaces)
+        return _f64_view(span, self).reshape(columns, interfaces)
 
 
 cdef object _wrap_vertical(sp.IVerticalCoordinate* ptr, object owner):
     if ptr == NULL:
         return None
     cdef CppVerticalCoordinateWrapper obj = (
-        CppVerticalCoordinateWrapper.__new__(CppVerticalCoordinateWrapper))
+        CppVerticalCoordinateWrapper.__new__(CppVerticalCoordinateWrapper, wrap_token()))
     obj._ptr = ptr
     obj._owner = owner
     return obj
@@ -1488,6 +1491,7 @@ cdef object _output_span(object array, Py_ssize_t n, str name,
     return view
 
 
+@cython.no_gc_clear
 cdef class CppCrossSectionWrapper:
     """Wrapper around a C++ ``Spatial::ICrossSection`` pointer.
 
@@ -1499,7 +1503,8 @@ cdef class CppCrossSectionWrapper:
     cdef sp.ICrossSection* _ptr
     cdef object _owner
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
+        check_wrap_token(self, args, kwargs)
         self._ptr = NULL
 
     @property
@@ -1571,6 +1576,7 @@ cdef class CppCrossSectionWrapper:
         return stations, elevations
 
 
+@cython.no_gc_clear
 cdef class CppLayeringWrapper:
     """Wrapper around a C++ ``Spatial::ILayering`` -- the view of a layered
     item for a consumer indifferent to its plan geometry."""
@@ -1578,7 +1584,8 @@ cdef class CppLayeringWrapper:
     cdef sp.ILayering* _ptr
     cdef object _owner
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
+        check_wrap_token(self, args, kwargs)
         self._ptr = NULL
 
     @property
@@ -1883,7 +1890,7 @@ cdef class CppLayeredNetworkComponentDataItemWrapper(
         if section == NULL:
             return None
         cdef CppCrossSectionWrapper obj = CppCrossSectionWrapper.__new__(
-            CppCrossSectionWrapper)
+            CppCrossSectionWrapper, wrap_token())
         obj._ptr = section
         obj._owner = self
         return obj
@@ -1962,7 +1969,7 @@ def _make_view(cls, item):
         raise ValueError("data item wrapper holds a null pointer")
     if not issubclass(cls, CppComponentDataItemWrapper):
         raise TypeError(f"{cls.__name__} is not a data-item wrapper class")
-    view = cls.__new__(cls)
+    view = cls.__new__(cls, wrap_token())
     _bind_item_view(<CppComponentDataItemWrapper>view, p)
     return owned_by(view, item)
 
@@ -2027,7 +2034,7 @@ def as_layered(item):
     if layering == NULL:
         return None
     cdef CppLayeringWrapper view = CppLayeringWrapper.__new__(
-        CppLayeringWrapper)
+        CppLayeringWrapper, wrap_token())
     view._ptr = layering
     view._owner = item
     return view

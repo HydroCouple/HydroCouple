@@ -185,19 +185,22 @@ class IProxyModelComponent(IDistributedModelComponent):
         raise NotImplementedError
 
     @abstractmethod
-    def connect_remote(self) -> tuple[bool, str]:
+    def connect_to_peer(self) -> tuple[bool, str]:
         """Establish the connection to the remote component.
 
         :returns: ``(ok, message)``.
 
-        Mirrors C++ ``connectToPeer()`` (renamed there for the same reason
-        this is not called ``connect``: the inherited signal method).
+        Mirrors C++ ``connectToPeer()``; not called ``connect`` because
+        that is the inherited signal method.
         """
         raise NotImplementedError
 
     @abstractmethod
-    def disconnect_remote(self) -> None:
-        """Close the connection to the remote component."""
+    def disconnect_from_peer(self) -> None:
+        """Close the connection to the remote component.
+
+        Mirrors C++ ``disconnectFromPeer()``.
+        """
         raise NotImplementedError
 
     @property

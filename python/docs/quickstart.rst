@@ -23,7 +23,7 @@ Drive a compiled C++ component
    import numpy as np
    from hydrocouple.loader import load
 
-   component, info, handle = load("./libMyModel.so")
+   component, info, library = load("./libMyModel.so")
    component.initialize()
    component.validate()
    component.prepare()
@@ -50,6 +50,28 @@ the standard:
 
    for entry in component.errors():
        print(entry.severity.name, entry.source, entry.message)
+
+``load()`` checks that the library was built for this extension before it
+calls into it. A library declared with ``HYDROCOUPLE_DECLARE_COMPONENT``
+carries an ABI stamp naming its interface version, compiler and standard
+library; one whose stamp differs from
+:func:`hydrocouple.loader.host_abi_stamp` raises
+:class:`~hydrocouple.loader.ComponentAbiError` and is not loaded. A library
+with no stamp (the older ``CreateComponentInfo`` factory) loads with a
+:class:`~hydrocouple.loader.ComponentAbiWarning`; pass
+``require_stamp=True`` to refuse it.
+
+.. code-block:: python
+
+   from hydrocouple.loader import ComponentAbiError, host_abi_stamp
+
+   try:
+       component, info, library = load("./libMyModel.so", require_stamp=True)
+   except ComponentAbiError as error:
+       print("built for", error.library_stamp, "need", host_abi_stamp())
+
+The component is destroyed when its wrapper is, and keeps the library open
+until then, so ``library`` need not be held.
 
 Implement a component in Python
 ===============================

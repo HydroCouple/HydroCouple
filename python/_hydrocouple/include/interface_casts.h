@@ -18,6 +18,9 @@ namespace HydroCouple {
 namespace Python {
 
 // -- Core -------------------------------------------------------------------
+inline IModelComponentInfo *asModelComponentInfo(IComponentInfo *info) { return dynamic_cast<IModelComponentInfo *>(info); }
+inline IWorkflowComponentInfo *asWorkflowComponentInfo(IComponentInfo *info) { return dynamic_cast<IWorkflowComponentInfo *>(info); }
+inline bool isAdaptedOutputFactoryComponentInfo(IComponentInfo *info) { return dynamic_cast<IAdaptedOutputFactoryComponentInfo *>(info) != nullptr; }
 inline IQuantity *asQuantity(IValueDefinition *value) { return dynamic_cast<IQuantity *>(value); }
 inline IQuality *asQuality(IValueDefinition *value) { return dynamic_cast<IQuality *>(value); }
 inline IMultiInput *asMultiInput(IInput *input) { return dynamic_cast<IMultiInput *>(input); }

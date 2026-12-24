@@ -311,20 +311,11 @@ class TestCppConsumesPython:
 @pytest.fixture(scope="session")
 def cpp_component_lib(tmp_path_factory):
     """Compile the native C++ test component to a shared library."""
-    compiler = shutil.which("g++") or shutil.which("clang++") or shutil.which("c++")
-    if compiler is None:
-        pytest.skip("no C++ compiler available")
+    from component_build import build_component
 
-    build_dir = tmp_path_factory.mktemp("cpp_component")
-    suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    lib_path = build_dir / f"libcpp_sine{suffix}"
-    source = TESTS_DIR / "cpp_component" / "test_component.cpp"
-    cmd = [compiler, "-std=c++20", "-shared", "-fPIC",
-           f"-I{INCLUDE_DIR}", str(source), "-o", str(lib_path)]
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        pytest.fail(f"fixture compile failed:\n{result.stderr}")
-    return lib_path
+    return build_component("test_component.cpp",
+                           tmp_path_factory.mktemp("cpp_component"),
+                           name="cpp_sine")
 
 
 class TestPythonConsumesCpp:

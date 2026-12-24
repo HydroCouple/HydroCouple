@@ -1,3 +1,6 @@
+# SHA512 is of the tag's source archive, so it can only be filled in once the
+# tag is pushed: vcpkg prints the value when it refuses the 0. Until then the
+# port installs with --head.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO HydroCouple/HydroCouple
@@ -21,4 +24,5 @@ file(REMOVE_RECURSE
     "${CURRENT_PACKAGES_DIR}/lib"
 )
 
+file(INSTALL "${CMAKE_CURRENT_LIST_DIR}/usage" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/License")

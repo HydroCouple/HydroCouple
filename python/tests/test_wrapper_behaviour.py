@@ -117,6 +117,52 @@ class TestComponentInfo:
 
 
 # ---------------------------------------------------------------------------
+# Guards: null wrappers and C++ exceptions
+# ---------------------------------------------------------------------------
+
+def _wrapper_classes():
+    found = []
+    for module in (_core, _temporal, _spatial, _spatiotemporal):
+        for name in sorted(vars(module)):
+            cls = getattr(module, name)
+            if (isinstance(cls, type) and name.startswith("Cpp")
+                    and name.endswith("Wrapper")
+                    and cls.__module__ == module.__name__):
+                found.append(cls)
+    return found
+
+
+class TestGuards:
+    def test_the_wrapper_classes_were_found(self):
+        names = {cls.__name__ for cls in _wrapper_classes()}
+        assert len(names) > 60
+        assert {"CppModelComponentWrapper", "CppMeshViewWrapper",
+                "CppTimeSpanWrapper",
+                "CppTimeSeriesTINComponentDataItemWrapper"} <= names
+
+    @pytest.mark.parametrize("cls", _wrapper_classes(),
+                             ids=lambda cls: cls.__name__)
+    def test_a_wrapper_cannot_be_created_from_python(self, cls):
+        # A wrapper built this way would hold a null pointer; its first use
+        # used to end the interpreter.
+        with pytest.raises(TypeError, match="cannot be created from Python"):
+            cls()
+        with pytest.raises(TypeError, match="cannot be created from Python"):
+            cls(None)
+        with pytest.raises(TypeError, match="cannot be created from Python"):
+            cls.__new__(cls)
+        with pytest.raises(TypeError, match="cannot be created from Python"):
+            cls.__new__(cls, object())
+
+    def test_a_cpp_exception_becomes_a_python_one(self, component):
+        component.reference_directory = "/somewhere"
+        with pytest.raises(ValueError, match="refuses this reference"):
+            component.reference_directory = "/fixture/throws"
+        assert component.reference_directory == "/somewhere"
+        assert component.status == ComponentStatus.Created
+
+
+# ---------------------------------------------------------------------------
 # Dispatch, equality, value definitions
 # ---------------------------------------------------------------------------
 
@@ -298,6 +344,42 @@ class TestExchangeItems:
         assert [p.id for p in inflows.providers] == ["discharge", "refused"]
         assert inflows.remove_provider(discharge)
         assert [p.id for p in inflows.providers] == ["refused"]
+
+    def test_a_multi_input_answers_can_consume_in_a_role(self, native,
+                                                          component):
+        # The role-aware C++ overload: the question add_consumer asks before
+        # it calls add_provider with the same role.
+        inflows, discharge = component.inputs[0], component.outputs[0]
+        (upstream,) = inflows.provider_labels
+        assert inflows.can_consume(discharge) == (True, "")
+        assert inflows.can_consume(discharge, upstream) == (True, "")
+        assert inflows.can_consume(discharge, component) == (
+            False, "not a provider role of this input")
+        assert inflows.can_consume(native.refused_output, upstream) == (
+            False, "refused by fixture")
+
+    def test_none_is_refused_where_cpp_needs_an_object(self, native,
+                                                       component):
+        inflows, discharge = component.inputs[0], component.outputs[0]
+        with pytest.raises(ValueError, match="must not be None"):
+            inflows.can_consume(None)
+        with pytest.raises(ValueError, match="must not be None"):
+            inflows.remove_provider(None)
+        with pytest.raises(ValueError, match="must not be None"):
+            inflows.is_required_provider(None)
+        with pytest.raises(ValueError, match="must not be None"):
+            discharge.add_consumer(None)
+        with pytest.raises(ValueError, match="must not be None"):
+            discharge.remove_consumer(None)
+        with pytest.raises(ValueError, match="must not contain None"):
+            component.update([discharge, None])
+        workflow = native.workflow
+        with pytest.raises(ValueError, match="must not be None"):
+            workflow.is_required_model_component(None)
+        with pytest.raises(TypeError):
+            workflow.add_model_component(None)
+        with pytest.raises(TypeError):
+            workflow.remove_model_component(None)
 
     def test_add_consumer_wires_a_multi_input_in_its_role(self, native,
                                                           component):

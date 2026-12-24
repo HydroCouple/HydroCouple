@@ -20,7 +20,9 @@ from _hydrocouple._core cimport (
     bind_identity,
     bind_signal,
     owned_by,
+    readonly_view,
     wrap_dimension,
+    wrap_token,
 )
 cimport _hydrocouple._temporal as tmp
 
@@ -30,18 +32,13 @@ cimport numpy as cnp
 cnp.import_array()
 
 
-cdef object _span_to_readonly_array(tmp.const_double_span span):
-    """Zero-copy read-only float64 view over a C++ span.
+cdef object _span_to_readonly_array(tmp.const_double_span span, object owner):
+    """Zero-copy read-only float64 view over a C++ span, keeping ``owner``
+    (the wrapper it was read through) alive.
 
-    Valid until the owning item's time dimension changes.
+    Its contents are valid until the owning item's time dimension changes.
     """
-    cdef size_t n = span.size()
-    if n == 0:
-        return np.empty(0, dtype=np.float64)
-    cdef double[::1] mv = <double[:n]>(<double*>span.data())
-    arr = np.asarray(mv)
-    arr.flags.writeable = False
-    return arr
+    return readonly_view(span.data(), span.size(), cnp.NPY_FLOAT64, owner)
 
 
 # ---------------------------------------------------------------------------
@@ -53,13 +50,13 @@ cdef class CppDateTimeWrapper(CppPropertyChangedWrapper):
 
     # _ptr is declared in _temporal.pxd.
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
 
     @staticmethod
     cdef CppDateTimeWrapper wrap(tmp.IDateTime* ptr):
         cdef CppDateTimeWrapper obj = CppDateTimeWrapper.__new__(
-            CppDateTimeWrapper)
+            CppDateTimeWrapper, wrap_token())
         obj._ptr = ptr
         bind_signal(obj, <cpp.IPropertyChanged*>ptr)
         return obj
@@ -85,7 +82,7 @@ cdef class CppTimeSpanWrapper(CppDateTimeWrapper):
 
     # _span is declared in _temporal.pxd.
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._span = NULL
 
     @property
@@ -109,7 +106,7 @@ cdef object wrap_time_span(tmp.ITimeSpan* ptr):
     if ptr == NULL:
         return None
     cdef CppTimeSpanWrapper obj = CppTimeSpanWrapper.__new__(
-        CppTimeSpanWrapper)
+        CppTimeSpanWrapper, wrap_token())
     obj._ptr = <tmp.IDateTime*>ptr
     obj._span = ptr
     bind_signal(obj, <cpp.IPropertyChanged*>ptr)
@@ -126,7 +123,7 @@ cdef class CppTimeModelComponentWrapper(CppModelComponentWrapper):
 
     cdef tmp.ITimeModelComponent* _time
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._time = NULL
 
     @property
@@ -159,7 +156,7 @@ def as_time_model_component(component):
     if time == NULL:
         return None
     cdef CppTimeModelComponentWrapper view = (
-        CppTimeModelComponentWrapper.__new__(CppTimeModelComponentWrapper))
+        CppTimeModelComponentWrapper.__new__(CppTimeModelComponentWrapper, wrap_token()))
     view._ptr = ptr
     view._time = time
     bind_identity(view, <cpp.IIdentity*>ptr)
@@ -179,7 +176,7 @@ cdef class CppTimeSeriesComponentDataItemWrapper(CppComponentDataItemWrapper):
 
     # _series is declared in _temporal.pxd.
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._series = NULL
 
     @staticmethod
@@ -187,7 +184,7 @@ cdef class CppTimeSeriesComponentDataItemWrapper(CppComponentDataItemWrapper):
             tmp.ITimeSeriesComponentDataItem* ptr):
         cdef CppTimeSeriesComponentDataItemWrapper obj = (
             CppTimeSeriesComponentDataItemWrapper.__new__(
-                CppTimeSeriesComponentDataItemWrapper))
+                CppTimeSeriesComponentDataItemWrapper, wrap_token()))
         obj._series = ptr
         bind_data_item(obj, <cpp.IComponentDataItem*>ptr)
         return obj
@@ -206,7 +203,7 @@ cdef class CppTimeSeriesComponentDataItemWrapper(CppComponentDataItemWrapper):
     def times(self):
         """Bulk Julian day values as a read-only float64 array (zero-copy;
         valid until the time dimension changes)."""
-        return _span_to_readonly_array(self._series.times())
+        return _span_to_readonly_array(self._series.times(), self)
 
     @property
     def time_span(self):
@@ -256,7 +253,7 @@ cdef class CppTimeIdBasedComponentDataItemWrapper(
     # not possible).
     cdef tmp.ITimeIdBasedComponentDataItem* _id_ptr
 
-    def __cinit__(self):
+    def __cinit__(self, *args, **kwargs):
         self._id_ptr = NULL
 
     @property
@@ -293,7 +290,7 @@ def as_time_series(item):
     cdef CppTimeIdBasedComponentDataItemWrapper id_view
     if id_based != NULL:
         id_view = CppTimeIdBasedComponentDataItemWrapper.__new__(
-            CppTimeIdBasedComponentDataItemWrapper)
+            CppTimeIdBasedComponentDataItemWrapper, wrap_token())
         id_view._series = <tmp.ITimeSeriesComponentDataItem*>id_based
         id_view._id_ptr = id_based
         bind_data_item(id_view, ptr)

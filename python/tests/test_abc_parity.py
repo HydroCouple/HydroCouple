@@ -43,17 +43,11 @@ RENAMED = {
     ("IArgument", "toString"): "__str__",
     ("ITINComponentDataItem", "TIN"): "tin",
     ("ITimeSeriesTINComponentDataItem", "TIN"): "tin",
-    # The same rename C++ made, for the same reason: connect/disconnect are
-    # the inherited signal methods.
-    ("IProxyModelComponent", "connectToPeer"): "connect_remote",
-    ("IProxyModelComponent", "disconnectFromPeer"): "disconnect_remote",
 }
 
 #: (class, C++ member) -> why Python has no counterpart.
 NOT_MIRRORED = {
     ("ISignal", "emit"): "protected in C++: an implementation detail",
-    ("IMultiInput", "canConsume"):
-        "the role-aware overload; Python's can_consume is inherited",
 }
 
 #: (class, Python member) -> why Python declares a member C++ does not.

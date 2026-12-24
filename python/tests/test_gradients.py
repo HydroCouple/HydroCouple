@@ -51,20 +51,14 @@ FEATURES = 3
 # ======================================================================
 @pytest.fixture(scope="session")
 def reservoir_lib(tmp_path_factory):
-    compiler = shutil.which("g++") or shutil.which("clang++") or shutil.which("c++")
-    if compiler is None:
-        pytest.skip("no C++ compiler available")
-    build_dir = tmp_path_factory.mktemp("reservoir")
-    suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    lib = build_dir / f"libreservoir{suffix}"
-    defines = shlex.split(os.environ.get("HC_FIXTURE_DEFINES", ""))
-    cmd = [compiler, "-std=c++20", "-shared", "-fPIC", f"-I{INCLUDE_DIR}",
-           *defines, str(TESTS_DIR / "cpp_component" / "reservoir_component.cpp"),
-           "-o", str(lib)]
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        pytest.fail(f"fixture compile failed:\n{result.stderr}")
-    return lib
+    from component_build import build_component
+
+    # HC_FIXTURE_DEFINES: compiler arguments for the falsifiers, which
+    # rebuild the fixture with a deliberate fault.
+    return build_component(
+        "reservoir_component.cpp", tmp_path_factory.mktemp("reservoir"),
+        name="reservoir",
+        extra=shlex.split(os.environ.get("HC_FIXTURE_DEFINES", "")))
 
 
 _handles = []

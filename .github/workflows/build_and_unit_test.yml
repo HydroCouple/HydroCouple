@@ -2,9 +2,10 @@ name: Build and Unit Test
 
 on:
   push:
-    branches: [ "master", "dev"]
+    branches: [ "main", "dev" ]
   pull_request:
-    branches: [ "master"]
+    branches: [ "main", "dev" ]
+  workflow_dispatch:
 
 env:
   BUILD_TYPE: Release
@@ -110,15 +111,16 @@ jobs:
         with:
           nuget-version: 5.x
 
+      # A pull request from a fork gets no secrets, so no feed credentials.
       - name: Install NuGet (Windows)
-        if: ${{ matrix.os == 'windows-latest' }}
+        if: ${{ matrix.os == 'windows-latest' && github.event.pull_request.head.repo.fork != true }}
         run: |
           .$(vcpkg fetch nuget) sources add -Name github -Source ${{ env.NUGET_FEED_URL }} -UserName ${{ env.NUGET_USER_NAME }} -Password ${{ env.NUGET_API_KEY }}
           .$(vcpkg fetch nuget) setapikey ${{ env.NUGET_API_KEY }} -Source github
           .$(vcpkg fetch nuget) sources
 
       - name: Configure NuGet (Unix like)
-        if: ${{ matrix.os != 'windows-latest' }}
+        if: ${{ matrix.os != 'windows-latest' && github.event.pull_request.head.repo.fork != true }}
         working-directory: ${{ env.VCPKG_ROOT }}
         run: |
           mono `./vcpkg fetch nuget | tail -n 1` sources add -Name github -Source ${{ env.NUGET_FEED_URL }} -UserName ${{ env.NUGET_USER_NAME }} -Password ${{ env.NUGET_API_KEY }} 
@@ -145,12 +147,25 @@ jobs:
   # bindings silently mapping C++ Validating onto Python Updating, and
   # this suite would have caught it the day it landed.
   #
-  # The extension is built rather than assumed: 38 of the 98 tests drive
-  # the compiled Cython layer, and they pass vacuously against a stale
-  # .so. Building from source takes ~30 s.
+  # The extension is built rather than assumed: much of the suite drives the
+  # compiled Cython layer and would pass vacuously against a stale binary.
+  #
+  # Every platform a wheel is released for runs here (Windows has its own
+  # library-loading code), as do the oldest and newest supported Python. One
+  # leg has PyTorch and JAX, without which the overlay tests skip.
   python_bindings:
-    name: Python Bindings
-    runs-on: ubuntu-latest
+    name: Python Bindings (${{ matrix.os }}, ${{ matrix.python }}${{ matrix.overlays && ', overlays' || '' }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.13']
+        overlays: [false]
+        include:
+          - { os: ubuntu-latest, python: '3.10', overlays: false }
+          - { os: ubuntu-latest, python: '3.15', overlays: false }
+          - { os: ubuntu-latest, python: '3.12', overlays: true }
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -158,13 +173,18 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
 
       - name: Install build and test dependencies
-        working-directory: python
         # rdflib lets tests/test_vocabulary.py parse the generated vocabulary
         # (it skips that one check when rdflib is absent).
-        run: python -m pip install --upgrade pip "Cython>=3.0" "numpy>=1.21" "setuptools>=64" pytest rdflib
+        run: python -m pip install --upgrade pip "Cython>=3.0" "numpy>=1.21" "setuptools>=77" pytest rdflib
+
+      - name: Install PyTorch (CPU) and JAX
+        if: ${{ matrix.overlays }}
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install jax
 
       - name: Build Cython extension in place
         working-directory: python
@@ -174,4 +194,4 @@ jobs:
         working-directory: python
         env:
           PYTHONPATH: .
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ -q -rs

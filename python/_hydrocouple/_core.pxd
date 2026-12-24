@@ -153,33 +153,33 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
     # IDescription / IIdentity
     # ------------------------------------------------------------------
     cdef cppclass IDescription(IPropertyChanged):
-        const string& caption() const
-        void setCaption(const string& caption)
-        const string& description() const
-        void setDescription(const string& description)
+        const string& caption() except + nogil const
+        void setCaption(const string& caption) except +
+        const string& description() except + nogil const
+        void setDescription(const string& description) except +
 
     cdef cppclass IIdentity(IDescription):
-        const string& id() const
+        const string& id() except + nogil const
 
     # ------------------------------------------------------------------
     # IComponentInfo (licensing moved to ILicensedComponent side interface)
     # ------------------------------------------------------------------
     cdef cppclass IComponentInfo(IIdentity):
-        string libraryFilePath() const
-        void setLibraryFilePath(const string& filePath)
-        string iconFilePath() const
-        string developer() const
-        vector[string] documentation() const
-        string license() const
-        string copyright() const
-        string url() const
-        string email() const
-        string version() const
-        cppset[string] tags() const
+        string libraryFilePath() except + nogil const
+        void setLibraryFilePath(const string& filePath) except +
+        string iconFilePath() except + nogil const
+        string developer() except + nogil const
+        vector[string] documentation() except + nogil const
+        string license() except + nogil const
+        string copyright() except + nogil const
+        string url() except + nogil const
+        string email() except + nogil const
+        string version() except + nogil const
+        cppset[string] tags() except + nogil const
 
     cdef cppclass IModelComponentInfo(IComponentInfo):
         unique_ptr[IModelComponent] createComponentInstance() except +
-        vector[IAdaptedOutputFactory*] adaptedOutputFactories() const
+        vector[IAdaptedOutputFactory*] adaptedOutputFactories() except + nogil const
 
     # ------------------------------------------------------------------
     # IModelComponent — nested enum + methods
@@ -202,49 +202,49 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
         Failed
 
     cdef cppclass IModelComponent(IIdentity):
-        IModelComponentInfo* componentInfo() const
-        IModelComponent_ComponentStatus status() const
-        vector[IArgument*] arguments() const
-        vector[IInput*] inputs() const
-        vector[IOutput*] outputs() const
-        vector[IComponentDataItem*] results() const
-        vector[IComponentDataItem*] states() const
+        IModelComponentInfo* componentInfo() except + nogil const
+        IModelComponent_ComponentStatus status() except + nogil const
+        vector[IArgument*] arguments() except + nogil const
+        vector[IInput*] inputs() except + nogil const
+        vector[IOutput*] outputs() except + nogil const
+        vector[IComponentDataItem*] results() except + nogil const
+        vector[IComponentDataItem*] states() except + nogil const
         void initialize() except +
         vector[string] validate() except +
         void prepare() except +
         void update(const vector[IOutput*]& requiredOutputs) except + nogil
         void finish() except +
-        const IWorkflowComponent* workflow() const
+        const IWorkflowComponent* workflow() except + nogil const
         void setWorkflow(const IWorkflowComponent* workflow) except +
-        cppset[Capability] capabilities() const
-        vector[ErrorEntry] errors(bint clearAfterRead)
-        string referenceDirectory() const
-        void setReferenceDirectory(const string& referenceDirectory)
+        cppset[Capability] capabilities() except + nogil const
+        vector[ErrorEntry] errors(bint clearAfterRead) except +
+        string referenceDirectory() except + nogil const
+        void setReferenceDirectory(const string& referenceDirectory) except +
 
     # ------------------------------------------------------------------
     # IComponentStatusChangeEventArgs
     # ------------------------------------------------------------------
     cdef cppclass IComponentStatusChangeEventArgs:
-        IModelComponent* component() const
-        IModelComponent_ComponentStatus previousStatus() const
-        IModelComponent_ComponentStatus status() const
-        string message() const
-        bint hasProgressMonitor() const
-        float percentProgress() const
+        IModelComponent* component() except + nogil const
+        IModelComponent_ComponentStatus previousStatus() except + nogil const
+        IModelComponent_ComponentStatus status() except + nogil const
+        string message() except + nogil const
+        bint hasProgressMonitor() except + nogil const
+        float percentProgress() except + nogil const
 
     # ------------------------------------------------------------------
     # ICloneableModelComponent / ICheckpointableModelComponent
     # ------------------------------------------------------------------
     cdef cppclass ICloneableModelComponent(IModelComponent):
-        ICloneableModelComponent* parent() const
+        ICloneableModelComponent* parent() except + nogil const
         unique_ptr[ICloneableModelComponent] clone(
-            const unordered_map[string, string]& args)
-        vector[ICloneableModelComponent*] clones() const
+            const unordered_map[string, string]& args) except +
+        vector[ICloneableModelComponent*] clones() except + nogil const
 
     cdef cppclass ICheckpointableModelComponent(IModelComponent):
-        bint saveState(string& token, string& message)
-        bint restoreState(const string& token, string& message)
-        bint releaseState(const string& token, string& message)
+        bint saveState(string& token, string& message) except +
+        bint restoreState(const string& token, string& message) except +
+        bint releaseState(const string& token, string& message) except +
 
     # ------------------------------------------------------------------
     # Differentiation contract (Phase G1)
@@ -263,10 +263,10 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
         BufferDescriptor value
 
     cdef cppclass IDifferentiableModelComponent(IModelComponent):
-        vector[IInput*] differentiableInputs() const
-        vector[IArgument*] differentiableArguments() const
-        vector[IOutput*] differentiableOutputs() const
-        vector[IComponentDataItem*] differentiableStates() const
+        vector[IInput*] differentiableInputs() except + nogil const
+        vector[IArgument*] differentiableArguments() except + nogil const
+        vector[IOutput*] differentiableOutputs() except + nogil const
+        vector[IComponentDataItem*] differentiableStates() except + nogil const
         bint vjp(DifferentialSet seeds, DifferentialSet results,
                  string* message) except + nogil
         bint jvp(DifferentialSet seeds, DifferentialSet results,
@@ -276,11 +276,11 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
     # IValueDefinition
     # ------------------------------------------------------------------
     cdef cppclass IValueDefinition(IDescription):
-        ValueKind valueKind() const
-        string standardName() const
-        string conceptURI() const
-        double missingValue() const
-        double defaultValue() const
+        ValueKind valueKind() except + nogil const
+        string standardName() except + nogil const
+        string conceptURI() except + nogil const
+        double missingValue() except + nogil const
+        double defaultValue() except + nogil const
 
     # ------------------------------------------------------------------
     # IDimension — nested enum
@@ -303,15 +303,15 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
         Other
 
     cdef cppclass IDimension(IIdentity):
-        IDimension_LengthType lengthType() const
-        IDimension_DimensionRole role() const
+        IDimension_LengthType lengthType() except + nogil const
+        IDimension_DimensionRole role() except + nogil const
 
     # ------------------------------------------------------------------
     # IQuality / IUnitDimensions / IUnit / IQuantity
     # ------------------------------------------------------------------
     cdef cppclass IQuality(IValueDefinition):
-        vector[string] categories() const
-        bint isOrdered() const
+        vector[string] categories() except + nogil const
+        bint isOrdered() except + nogil const
 
     cdef enum class IUnitDimensions_FundamentalUnitDimension \
             "HydroCouple::IUnitDimensions::FundamentalUnitDimension":
@@ -327,7 +327,7 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
         PlaneAngle
 
     cdef cppclass IUnitDimensions(IDescription):
-        double power(IUnitDimensions_FundamentalUnitDimension dimension) const
+        double power(IUnitDimensions_FundamentalUnitDimension dimension) except + nogil const
 
     cdef enum class IUnit_DistanceUnits "HydroCouple::IUnit::DistanceUnits":
         Meters
@@ -343,34 +343,34 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
         Unknown
 
     cdef cppclass IUnit(IDescription):
-        IUnitDimensions* dimensions() const
-        double conversionFactorToSI() const
-        double offsetToSI() const
-        string symbol() const
-        string ucumCode() const
+        IUnitDimensions* dimensions() except + nogil const
+        double conversionFactorToSI() except + nogil const
+        double offsetToSI() except + nogil const
+        string symbol() except + nogil const
+        string ucumCode() except + nogil const
 
     cdef cppclass IQuantity(IValueDefinition):
-        IUnit* unit() const
-        double minValue() const
-        double maxValue() const
+        IUnit* unit() except + nogil const
+        double minValue() except + nogil const
+        double maxValue() except + nogil const
 
     # ------------------------------------------------------------------
     # IComponentDataItemValueChanged
     # ------------------------------------------------------------------
     cdef cppclass IComponentDataItemValueChanged:
-        IComponentDataItem* componentDataItem() const
-        vector[int64_t] start() const
-        vector[int64_t] count() const
+        IComponentDataItem* componentDataItem() except + nogil const
+        vector[int64_t] start() except + nogil const
+        vector[int64_t] count() except + nogil const
 
     # ------------------------------------------------------------------
     # IComponentDataItem — the typed hyperslab data plane
     # ------------------------------------------------------------------
     cdef cppclass IComponentDataItem(IIdentity):
-        IModelComponent* modelComponent() const
-        vector[IDimension*] dimensions() const
-        vector[int64_t] shape() const
-        DataKind dataKind() const
-        IValueDefinition* valueDefinition() const
+        IModelComponent* modelComponent() except + nogil const
+        vector[IDimension*] dimensions() except + nogil const
+        vector[int64_t] shape() except + nogil const
+        DataKind dataKind() except + nogil const
+        IValueDefinition* valueDefinition() except + nogil const
         bint getValuesInto(const BufferDescriptor& destination,
                            const_int64_span start,
                            const_int64_span count,
@@ -401,15 +401,15 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
         Geometry
 
     cdef cppclass IArgument(IComponentDataItem):
-        IArgument_ArgumentRole role() const
-        vector[const type_info*] validComponentDataItemTypes() const
-        bint isOptional() const
-        bint isReadOnly() const
-        string toString() const
+        IArgument_ArgumentRole role() except + nogil const
+        vector[const type_info*] validComponentDataItemTypes() except + nogil const
+        bint isOptional() except + nogil const
+        bint isReadOnly() except + nogil const
+        string toString() except + nogil const
         void saveData() except +
-        vector[string] fileFilters() const
-        bint isValidArgType(IArgument_ArgumentInputType argType) const
-        IArgument_ArgumentInputType currentArgumentInputType() const
+        vector[string] fileFilters() except + nogil const
+        bint isValidArgType(IArgument_ArgumentInputType argType) except + nogil const
+        IArgument_ArgumentInputType currentArgumentInputType() except + nogil const
         bint initialize(const string& value,
                         IArgument_ArgumentInputType argType,
                         string& message) except +
@@ -417,7 +417,7 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
                         string& message) except +
         bint serialize(IArgument_ArgumentInputType argType,
                        string& value,
-                       string& message) const
+                       string& message) except + nogil const
 
     # ------------------------------------------------------------------
     # IExchangeItem
@@ -429,25 +429,25 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
     # IOutput / IAdaptedOutput / factories
     # ------------------------------------------------------------------
     cdef cppclass IOutput(IExchangeItem):
-        vector[IInput*] consumers() const
+        vector[IInput*] consumers() except + nogil const
         void addConsumer(IInput* consumer, const IIdentity* providerRole) except +
         bint removeConsumer(IInput* consumer) except +
-        vector[IAdaptedOutput*] adaptedOutputs() const
+        vector[IAdaptedOutput*] adaptedOutputs() except + nogil const
         void addAdaptedOutput(IAdaptedOutput* adaptedOutput) except +
         bint removeAdaptedOutput(IAdaptedOutput* adaptedOutput) except +
         void updateValues(const IInput* querySpecifier) except + nogil
 
     cdef cppclass IAdaptedOutput(IOutput):
-        IAdaptedOutputFactory* adaptedOutputFactory() const
-        vector[IArgument*] arguments() const
+        IAdaptedOutputFactory* adaptedOutputFactory() except + nogil const
+        vector[IArgument*] arguments() except + nogil const
         void initialize() except +
-        IOutput* adaptee() const
+        IOutput* adaptee() except + nogil const
         void refresh() except +
-        vector[IComponentDataItem*] states() const
+        vector[IComponentDataItem*] states() except + nogil const
 
     cdef cppclass IDifferentiableAdaptedOutput(IAdaptedOutput):
-        vector[IArgument*] differentiableArguments() const
-        vector[IComponentDataItem*] differentiableStates() const
+        vector[IArgument*] differentiableArguments() except + nogil const
+        vector[IComponentDataItem*] differentiableStates() except + nogil const
         bint vjp(DifferentialSet seeds, DifferentialSet results,
                  string* message) except + nogil
         bint jvp(DifferentialSet seeds, DifferentialSet results,
@@ -466,23 +466,26 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
             IOutput* provider, IInput* consumer) except +
 
     cdef cppclass IAdaptedOutputFactoryComponentInfo(IComponentInfo):
-        IAdaptedOutputFactoryComponent* createComponentInstance()
+        IAdaptedOutputFactoryComponent* createComponentInstance() except +
 
     cdef cppclass IAdaptedOutputFactoryComponent(IAdaptedOutputFactory):
-        IAdaptedOutputFactoryComponentInfo* componentInfo() const
+        IAdaptedOutputFactoryComponentInfo* componentInfo() except + nogil const
 
     # ------------------------------------------------------------------
     # IInput / IMultiInput
     # ------------------------------------------------------------------
     cdef cppclass IInput(IExchangeItem):
-        IOutput* provider() const
+        IOutput* provider() except + nogil const
         bint setProvider(IOutput* provider) except +
         bint canConsume(IOutput* provider, string& message) except + nogil const
 
     cdef cppclass IMultiInput(IInput):
-        vector[IIdentity*] providerLabels() const
-        bint isRequiredProvider(const IIdentity* providerLabel) const
-        vector[IOutput*] providers() const
+        # The role-aware overload; the two-argument one is inherited.
+        bint canConsume(IOutput* provider, string& message,
+                        const IIdentity* providerRoleIdentifier) except + nogil const
+        vector[IIdentity*] providerLabels() except + nogil const
+        bint isRequiredProvider(const IIdentity* providerLabel) except + nogil const
+        vector[IOutput*] providers() except + nogil const
         bint addProvider(IOutput* provider,
                          const IIdentity* providerRoleIdentifier) except +
         bint removeProvider(IOutput* provider) except +
@@ -491,8 +494,8 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
     # IIdBasedComponentDataItem
     # ------------------------------------------------------------------
     cdef cppclass IIdBasedComponentDataItem(IComponentDataItem):
-        vector[string] identifiers() const
-        IDimension* identifierDimension() const
+        vector[string] identifiers() except + nogil const
+        IDimension* identifierDimension() except + nogil const
 
     # ------------------------------------------------------------------
     # IWorkflowComponent — nested enum
@@ -519,9 +522,9 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
         unique_ptr[IWorkflowComponent] createComponentInstance() except +
 
     cdef cppclass IWorkflowComponent(IIdentity):
-        IWorkflowComponentInfo* componentInfo() const
-        vector[IIdentity*] modelComponentLabels() const
-        bint isRequiredModelComponent(const IIdentity* label) const
+        IWorkflowComponentInfo* componentInfo() except + nogil const
+        vector[IIdentity*] modelComponentLabels() except + nogil const
+        bint isRequiredModelComponent(const IIdentity* label) except + nogil const
         void initialize() except +
         vector[string] validate() except +
         void prepare() except +
@@ -530,21 +533,21 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
         void requestStop() except +
         void requestPause() except +
         void resume() except +
-        vector[ErrorEntry] errors(bint clearAfterRead)
-        IWorkflowComponent_WorkflowStatus status() const
-        vector[IModelComponent*] modelComponents() const
+        vector[ErrorEntry] errors(bint clearAfterRead) except +
+        IWorkflowComponent_WorkflowStatus status() except + nogil const
+        vector[IModelComponent*] modelComponents() except + nogil const
         bint addModelComponent(IModelComponent* component,
                                const IIdentity* modelRoleIdentifier,
                                string* message) except +
         bint removeModelComponent(IModelComponent* component) except +
 
     cdef cppclass IWorkflowComponentStatusChangeEventArgs:
-        IWorkflowComponent* workflowComponent() const
-        IWorkflowComponent_WorkflowStatus previousStatus() const
-        IWorkflowComponent_WorkflowStatus status() const
-        string message() const
-        bint hasProgressMonitor() const
-        float percentProgress() const
+        IWorkflowComponent* workflowComponent() except + nogil const
+        IWorkflowComponent_WorkflowStatus previousStatus() except + nogil const
+        IWorkflowComponent_WorkflowStatus status() except + nogil const
+        string message() except + nogil const
+        bint hasProgressMonitor() except + nogil const
+        float percentProgress() except + nogil const
 
 
 # ---------------------------------------------------------------------------
@@ -562,6 +565,9 @@ cdef extern from "py_component_bridge.h" namespace "HydroCouple::Python":
 
 
 cdef extern from "interface_casts.h" namespace "HydroCouple::Python":
+    IModelComponentInfo* asModelComponentInfo(IComponentInfo* info)
+    IWorkflowComponentInfo* asWorkflowComponentInfo(IComponentInfo* info)
+    bint isAdaptedOutputFactoryComponentInfo(IComponentInfo* info)
     IQuantity* asQuantity(IValueDefinition* value)
     IQuality* asQuality(IValueDefinition* value)
     IMultiInput* asMultiInput(IInput* input)
@@ -588,6 +594,9 @@ cdef extern from "interface_casts.h" namespace "HydroCouple::Python":
 cdef class CppPropertyChangedWrapper:
     cdef IPropertyChanged* _signal
     cdef object _owner
+    # The connections this wrapper's C++ object takes part in, when the
+    # wrapper owns that object; see "Connections" in _core.pyx.
+    cdef dict _links
 
 
 cdef class CppDescriptionWrapper(CppPropertyChangedWrapper):
@@ -644,6 +653,10 @@ cdef object wrap_workflow(IWorkflowComponent* ptr)
 cdef void bind_data_item(CppComponentDataItemWrapper wrapper,
                          IComponentDataItem* ptr)
 cdef object owned_by(object child, object owner)
+cdef object readonly_view(const void* data, size_t count, int typenum,
+                          object owner)
+cdef object wrap_token()
+cdef int check_wrap_token(object self, tuple args, dict kwargs) except -1
 
 # A host BufferDescriptor over an ndarray (zero-copy); the vectors own the
 # shape/stride storage and must outlive the descriptor's use.

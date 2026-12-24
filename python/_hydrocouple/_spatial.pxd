@@ -111,40 +111,40 @@ cdef extern from "hydrocouplespatial.h" namespace "HydroCouple::Spatial":
     # SRS / envelope
     # ------------------------------------------------------------------
     cdef cppclass ISpatialReferenceSystem:
-        int authSRID() const
-        const string& authName() const
-        const string& srText() const
-        cpp.IUnit_DistanceUnits distanceUnits() const
-        const string& verticalAuthName() const
-        int verticalAuthSRID() const
-        const string& verticalSrText() const
-        cpp.IUnit_DistanceUnits verticalDistanceUnits() const
+        int authSRID() except + nogil const
+        const string& authName() except + nogil const
+        const string& srText() except + nogil const
+        cpp.IUnit_DistanceUnits distanceUnits() except + nogil const
+        const string& verticalAuthName() except + nogil const
+        int verticalAuthSRID() except + nogil const
+        const string& verticalSrText() except + nogil const
+        cpp.IUnit_DistanceUnits verticalDistanceUnits() except + nogil const
 
     cdef cppclass IEnvelope:
-        double minX() const
-        double maxX() const
-        double minY() const
-        double maxY() const
-        double minZ() const
-        double maxZ() const
+        double minX() except + nogil const
+        double maxX() except + nogil const
+        double minY() except + nogil const
+        double maxY() except + nogil const
+        double minZ() except + nogil const
+        double maxZ() except + nogil const
 
     # ------------------------------------------------------------------
     # Geometry hierarchy
     # ------------------------------------------------------------------
     cdef cppclass IGeometry:
-        const string& id() const
-        int64_t index() const
-        int dimension() const
-        int coordinateDimension() const
-        IGeometry_GeometryType geometryType() const
-        ISpatialReferenceSystem* spatialReferenceSystem() const
-        IEnvelope* envelope() const
+        const string& id() except + nogil const
+        int64_t index() except + nogil const
+        int dimension() except + nogil const
+        int coordinateDimension() except + nogil const
+        IGeometry_GeometryType geometryType() except + nogil const
+        ISpatialReferenceSystem* spatialReferenceSystem() except + nogil const
+        IEnvelope* envelope() except + nogil const
         string getWKT() except + nogil const
         vector[unsigned char] getWKB() except + nogil const
-        bint isEmpty() const
+        bint isEmpty() except + nogil const
         bint isSimple() except + nogil const
-        bint is3D() const
-        bint isMeasured() const
+        bint is3D() except + nogil const
+        bint isMeasured() except + nogil const
         unique_ptr[IGeometry] boundary() except + nogil const
         bint equals(const IGeometry& geom) except + nogil const
         bint disjoint(const IGeometry& geom) except + nogil const
@@ -169,127 +169,127 @@ cdef extern from "hydrocouplespatial.h" namespace "HydroCouple::Spatial":
             const IGeometry& geom) except + nogil const
 
     cdef cppclass IGeometryCollection(IGeometry):
-        int64_t geometryCount() const
+        int64_t geometryCount() except + nogil const
         IGeometry* geometry(int64_t index) except + nogil const
 
     cdef cppclass IPoint(IGeometry):
-        double x() const
-        double y() const
-        double z() const
-        double m() const
+        double x() except + nogil const
+        double y() except + nogil const
+        double z() except + nogil const
+        double m() except + nogil const
 
     cdef cppclass IMultiPoint(IGeometryCollection):
         IPoint* point(int64_t index) except + nogil const
 
     cdef cppclass IVertex(IPoint):
-        IEdge* edge() const
+        IEdge* edge() except + nogil const
 
     cdef cppclass ICurve(IGeometry):
-        double length() const
-        IPoint* startPoint() const
-        IPoint* endPoint() const
-        bint isClosed() const
-        bint isRing() const
+        double length() except + nogil const
+        IPoint* startPoint() except + nogil const
+        IPoint* endPoint() except + nogil const
+        bint isClosed() except + nogil const
+        bint isRing() except + nogil const
 
     cdef cppclass IMultiCurve(IGeometryCollection):
-        bint isClosed() const
-        double length() const
+        bint isClosed() except + nogil const
+        double length() except + nogil const
 
     cdef cppclass ILineString(ICurve):
-        int64_t pointCount() const
+        int64_t pointCount() except + nogil const
         IPoint* point(int64_t index) except + nogil const
 
     cdef cppclass IMultiLineString(IMultiCurve):
         ILineString* lineString(int64_t index) except + nogil const
 
     cdef cppclass ISurface(IGeometry):
-        double area() const
+        double area() except + nogil const
         unique_ptr[IPoint] centroid() except + nogil const
         unique_ptr[IPoint] pointOnSurface() except + nogil const
         unique_ptr[IMultiCurve] boundaryMultiCurve() except + nogil const
 
     cdef cppclass IMultiSurface(IGeometryCollection):
-        double area() const
+        double area() except + nogil const
         unique_ptr[IPoint] centroid() except + nogil const
         unique_ptr[IPoint] pointOnSurface() except + nogil const
 
     cdef cppclass IPolygon(ISurface):
-        ILineString* exteriorRing() const
-        int64_t interiorRingCount() const
+        ILineString* exteriorRing() except + nogil const
+        int64_t interiorRingCount() except + nogil const
         ILineString* interiorRing(int64_t index) except + nogil const
-        IEdge* edge() const
-        IPolyhedralSurface* polyhedralSurface() const
+        IEdge* edge() except + nogil const
+        IPolyhedralSurface* polyhedralSurface() except + nogil const
 
     cdef cppclass IMultiPolygon(IMultiSurface):
         IPolygon* polygon(int64_t index) except + nogil const
 
     cdef cppclass ITriangle(IPolygon):
-        IVertex* vertex1() const
-        IVertex* vertex2() const
-        IVertex* vertex3() const
+        IVertex* vertex1() except + nogil const
+        IVertex* vertex2() except + nogil const
+        IVertex* vertex3() except + nogil const
         IVertex* vertex(int64_t index) except + nogil const
 
     cdef cppclass IEdge:
-        int64_t index() const
-        IVertex* orig() const
-        IVertex* dest() const
-        IPolygon* left() const
-        IPolygon* right() const
-        IPolygon* face() const
-        IEdge* rot() const
-        IEdge* invRot() const
-        IEdge* sym() const
-        IEdge* origNext() const
-        IEdge* origPrev() const
-        IEdge* destNext() const
-        IEdge* destPrev() const
-        IEdge* leftNext() const
-        IEdge* leftPrev() const
-        IEdge* rightNext() const
-        IEdge* rightPrev() const
+        int64_t index() except + nogil const
+        IVertex* orig() except + nogil const
+        IVertex* dest() except + nogil const
+        IPolygon* left() except + nogil const
+        IPolygon* right() except + nogil const
+        IPolygon* face() except + nogil const
+        IEdge* rot() except + nogil const
+        IEdge* invRot() except + nogil const
+        IEdge* sym() except + nogil const
+        IEdge* origNext() except + nogil const
+        IEdge* origPrev() except + nogil const
+        IEdge* destNext() except + nogil const
+        IEdge* destPrev() except + nogil const
+        IEdge* leftNext() except + nogil const
+        IEdge* leftPrev() except + nogil const
+        IEdge* rightNext() except + nogil const
+        IEdge* rightPrev() except + nogil const
 
     # ------------------------------------------------------------------
     # Bulk mesh view
     # ------------------------------------------------------------------
     cdef cppclass IMeshView:
-        int64_t nodeCount() const
-        int64_t edgeCount() const
-        int64_t faceCount() const
-        span_const_double nodeX() const
-        span_const_double nodeY() const
-        span_const_double nodeZ() const
-        span_const_int64 faceNodeOffsets() const
-        span_const_int64 faceNodes() const
-        span_const_int64 edgeNodes() const
-        span_const_int64 faceEdgeOffsets() const
-        span_const_int64 faceEdges() const
-        span_const_int64 edgeFaces() const
-        span_const_double faceX() const
-        span_const_double faceY() const
-        span_const_double faceAreas() const
-        span_const_double edgeLengths() const
-        span_const_double edgeNormalX() const
-        span_const_double edgeNormalY() const
+        int64_t nodeCount() except + nogil const
+        int64_t edgeCount() except + nogil const
+        int64_t faceCount() except + nogil const
+        span_const_double nodeX() except + nogil const
+        span_const_double nodeY() except + nogil const
+        span_const_double nodeZ() except + nogil const
+        span_const_int64 faceNodeOffsets() except + nogil const
+        span_const_int64 faceNodes() except + nogil const
+        span_const_int64 edgeNodes() except + nogil const
+        span_const_int64 faceEdgeOffsets() except + nogil const
+        span_const_int64 faceEdges() except + nogil const
+        span_const_int64 edgeFaces() except + nogil const
+        span_const_double faceX() except + nogil const
+        span_const_double faceY() except + nogil const
+        span_const_double faceAreas() except + nogil const
+        span_const_double edgeLengths() except + nogil const
+        span_const_double edgeNormalX() except + nogil const
+        span_const_double edgeNormalY() except + nogil const
 
     # ------------------------------------------------------------------
     # Network / polyhedral surface / TIN
     # ------------------------------------------------------------------
     cdef cppclass INetwork(cpp.IIdentity):
-        int64_t edgeCount() const
+        int64_t edgeCount() except + nogil const
         IEdge* edge(int64_t index) except + nogil const
-        int64_t vertexCount() const
+        int64_t vertexCount() except + nogil const
         IVertex* vertex(int64_t index) except + nogil const
-        const IMeshView* meshView() const
+        const IMeshView* meshView() except + nogil const
 
     cdef cppclass IPolyhedralSurface(ISurface):
-        int64_t patchCount() const
+        int64_t patchCount() except + nogil const
         IPolygon* patch(int64_t index) except + nogil const
-        int64_t vertexCount() const
+        int64_t vertexCount() except + nogil const
         IVertex* vertex(int64_t index) except + nogil const
         unique_ptr[IMultiPolygon] boundingPolygons(
             const IPolygon* polygon) except + nogil const
-        bint isClosed() const
-        const IMeshView* meshView() const
+        bint isClosed() except + nogil const
+        const IMeshView* meshView() except + nogil const
 
     cdef cppclass ITIN(IPolyhedralSurface):
         ITriangle* triangle(int64_t index) except + nogil const
@@ -298,131 +298,131 @@ cdef extern from "hydrocouplespatial.h" namespace "HydroCouple::Spatial":
     # Raster
     # ------------------------------------------------------------------
     cdef cppclass IRaster(cpp.IIdentity):
-        int64_t xSize() const
-        int64_t ySize() const
-        int64_t rasterBandCount() const
+        int64_t xSize() except + nogil const
+        int64_t ySize() except + nogil const
+        int64_t rasterBandCount() except + nogil const
         void addRasterBand(IRaster_RasterDataType dataType) except +
-        ISpatialReferenceSystem* spatialReferenceSystem() const
+        ISpatialReferenceSystem* spatialReferenceSystem() except + nogil const
         void geoTransformation(double* transformationMatrix) except + nogil const
         IRasterBand* getRasterBand(int64_t bandIndex) except + nogil const
 
     cdef cppclass IRasterBand(cpp.IIdentity):
-        int64_t xSize() const
-        int64_t ySize() const
-        IRaster* raster() const
-        IRaster_RasterDataType dataType() const
+        int64_t xSize() except + nogil const
+        int64_t ySize() except + nogil const
+        IRaster* raster() except + nogil const
+        IRaster_RasterDataType dataType() except + nogil const
         bint read(int64_t xOffset, int64_t yOffset, int64_t xSize,
                   int64_t ySize, const cpp.BufferDescriptor& destination,
                   string* message) except + nogil const
         bint write(int64_t xOffset, int64_t yOffset, int64_t xSize,
                    int64_t ySize, const cpp.BufferDescriptor& source,
                    string* message) except + nogil
-        double noData() const
+        double noData() except + nogil const
 
     # ------------------------------------------------------------------
     # Regular grids
     # ------------------------------------------------------------------
     cdef cppclass IRegularGrid2D(cpp.IIdentity):
-        ISpatialReferenceSystem* spatialReferenceSystem() const
-        RegularGridType gridType() const
-        int64_t numXNodes() const
-        int64_t numYNodes() const
-        double xNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex) const
-        double yNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex) const
-        span_const_double nodeXs() const
-        span_const_double nodeYs() const
-        bint isActive(int64_t xCellIndex, int64_t yCellIndex) const
-        span_const_uint8 activeCells() const
+        ISpatialReferenceSystem* spatialReferenceSystem() except + nogil const
+        RegularGridType gridType() except + nogil const
+        int64_t numXNodes() except + nogil const
+        int64_t numYNodes() except + nogil const
+        double xNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex) except + nogil const
+        double yNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex) except + nogil const
+        span_const_double nodeXs() except + nogil const
+        span_const_double nodeYs() except + nogil const
+        bint isActive(int64_t xCellIndex, int64_t yCellIndex) except + nogil const
+        span_const_uint8 activeCells() except + nogil const
 
     cdef cppclass IRegularGrid3D(cpp.IIdentity):
-        ISpatialReferenceSystem* spatialReferenceSystem() const
-        RegularGridType gridType() const
-        int64_t numXNodes() const
-        int64_t numYNodes() const
-        int64_t numZNodes() const
-        double xNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex) const
-        double yNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex) const
-        double zNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex, int64_t zNodeIndex) const
-        span_const_double nodeXs() const
-        span_const_double nodeYs() const
-        span_const_double nodeZs() const
-        bint isActive(int64_t xCellIndex, int64_t yCellIndex, int64_t zCellIndex) const
-        span_const_uint8 activeCells() const
+        ISpatialReferenceSystem* spatialReferenceSystem() except + nogil const
+        RegularGridType gridType() except + nogil const
+        int64_t numXNodes() except + nogil const
+        int64_t numYNodes() except + nogil const
+        int64_t numZNodes() except + nogil const
+        double xNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex) except + nogil const
+        double yNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex) except + nogil const
+        double zNodeLocation(int64_t xNodeIndex, int64_t yNodeIndex, int64_t zNodeIndex) except + nogil const
+        span_const_double nodeXs() except + nogil const
+        span_const_double nodeYs() except + nogil const
+        span_const_double nodeZs() except + nogil const
+        bint isActive(int64_t xCellIndex, int64_t yCellIndex, int64_t zCellIndex) except + nogil const
+        span_const_uint8 activeCells() except + nogil const
 
     # ------------------------------------------------------------------
     # Spatial component data items (metadata; data plane inherited)
     # ------------------------------------------------------------------
     cdef cppclass IGeometryComponentDataItem(cpp.IComponentDataItem):
-        IGeometry_GeometryType geometryType() const
-        int64_t geometryCount() const
+        IGeometry_GeometryType geometryType() except + nogil const
+        int64_t geometryCount() except + nogil const
         IGeometry* geometry(int64_t geometryIndex) except + nogil const
-        cpp.IDimension* geometryDimension() const
-        IEnvelope* envelope() const
+        cpp.IDimension* geometryDimension() except + nogil const
+        IEnvelope* envelope() except + nogil const
 
     cdef cppclass INetworkComponentDataItem(cpp.IComponentDataItem):
-        INetwork* network() const
-        MeshLocation location() const
-        SpatialDataType networkDataType() const
-        VectorBasis vectorBasis() const
-        cpp.IDimension* entityDimension() const
+        INetwork* network() except + nogil const
+        MeshLocation location() except + nogil const
+        SpatialDataType networkDataType() except + nogil const
+        VectorBasis vectorBasis() except + nogil const
+        cpp.IDimension* entityDimension() except + nogil const
 
     cdef cppclass IPolyhedralSurfaceComponentDataItem(cpp.IComponentDataItem):
-        MeshLocation location() const
-        SpatialDataType meshDataType() const
-        VectorBasis vectorBasis() const
-        IPolyhedralSurface* polyhedralSurface() const
-        cpp.IDimension* entityDimension() const
+        MeshLocation location() except + nogil const
+        SpatialDataType meshDataType() except + nogil const
+        VectorBasis vectorBasis() except + nogil const
+        IPolyhedralSurface* polyhedralSurface() except + nogil const
+        cpp.IDimension* entityDimension() except + nogil const
 
     cdef cppclass ITINComponentDataItem(IPolyhedralSurfaceComponentDataItem):
-        ITIN* TIN() const
+        ITIN* TIN() except + nogil const
 
     cdef cppclass IRasterComponentDataItem(cpp.IComponentDataItem):
-        IRaster* raster() const
-        cpp.IDimension* xDimension() const
-        cpp.IDimension* yDimension() const
-        cpp.IDimension* bandDimension() const
+        IRaster* raster() except + nogil const
+        cpp.IDimension* xDimension() except + nogil const
+        cpp.IDimension* yDimension() except + nogil const
+        cpp.IDimension* bandDimension() except + nogil const
 
     cdef cppclass IRegularGrid2DComponentDataItem(cpp.IComponentDataItem):
-        IRegularGrid2D* grid() const
-        MeshLocation location() const
-        cpp.IDimension* xCellDimension() const
-        cpp.IDimension* yCellDimension() const
-        cpp.IDimension* cellEdgeDimension() const
-        cpp.IDimension* cellVertexDimension() const
+        IRegularGrid2D* grid() except + nogil const
+        MeshLocation location() except + nogil const
+        cpp.IDimension* xCellDimension() except + nogil const
+        cpp.IDimension* yCellDimension() except + nogil const
+        cpp.IDimension* cellEdgeDimension() except + nogil const
+        cpp.IDimension* cellVertexDimension() except + nogil const
 
     cdef cppclass IRegularGrid3DComponentDataItem(cpp.IComponentDataItem):
-        IRegularGrid3D* grid() const
-        MeshLocation location() const
-        cpp.IDimension* xCellDimension() const
-        cpp.IDimension* yCellDimension() const
-        cpp.IDimension* zCellDimension() const
-        cpp.IDimension* cellFaceDimension() const
-        cpp.IDimension* cellVertexDimension() const
+        IRegularGrid3D* grid() except + nogil const
+        MeshLocation location() except + nogil const
+        cpp.IDimension* xCellDimension() except + nogil const
+        cpp.IDimension* yCellDimension() except + nogil const
+        cpp.IDimension* zCellDimension() except + nogil const
+        cpp.IDimension* cellFaceDimension() except + nogil const
+        cpp.IDimension* cellVertexDimension() except + nogil const
 
     # ------------------------------------------------------------------
     # Vertical structure: coordinates, layering, cross-sections
     # ------------------------------------------------------------------
     cdef cppclass IVerticalCoordinate:
-        VerticalCoordinateKind kind() const
-        int64_t layerCount() const
-        int64_t columnCount() const
-        bint isTimeVarying() const
-        uint64_t geometryEpoch() const
+        VerticalCoordinateKind kind() except + nogil const
+        int64_t layerCount() except + nogil const
+        int64_t columnCount() except + nogil const
+        bint isTimeVarying() except + nogil const
+        uint64_t geometryEpoch() except + nogil const
         double interfaceElevation(int64_t cellIndex,
                                   int64_t interfaceIndex) except + nogil const
         span_const_double interfaceElevations() except + nogil const
 
     cdef cppclass ILayering:
-        cpp.IDimension* layerDimension() const
-        IVerticalCoordinate* verticalCoordinate() const
+        cpp.IDimension* layerDimension() except + nogil const
+        IVerticalCoordinate* verticalCoordinate() except + nogil const
 
     cdef cppclass ILayeredMeshComponentDataItem(
             IPolyhedralSurfaceComponentDataItem, ILayering):
         pass
 
     cdef cppclass ICrossSection:
-        CrossSectionKind kind() const
-        double invertElevation() const
+        CrossSectionKind kind() except + nogil const
+        double invertElevation() except + nogil const
         double topWidth(double stage) except + nogil const
         double storageArea(double stage) except + nogil const
         double flowArea(double stage) except + nogil const
@@ -430,7 +430,7 @@ cdef extern from "hydrocouplespatial.h" namespace "HydroCouple::Spatial":
         void evaluate(span_const_double stages, span_double topWidths,
                       span_double storageAreas, span_double flowAreas,
                       span_double wettedPerimeters) except + nogil const
-        int64_t stationCount() const
+        int64_t stationCount() except + nogil const
         void stations(double* stations, double* elevations) except + nogil const
 
     cdef cppclass ILayeredNetworkComponentDataItem(

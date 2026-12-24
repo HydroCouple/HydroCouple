@@ -4,7 +4,7 @@
 
 Two principles govern the standard: the interface headers contain **no executable code** (pure declarations, enums, and plain aggregates only — shared conveniences live in the explicitly non-normative `hydrocouplehelpers.h`), and **no speculative abstraction** (every interface earns its place against a concrete consumer).
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/HydroCouple/HydroCouple/blob/master/License) | [![Build and Package](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_and_package.yml/badge.svg)](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_and_package.yml) | [![Build and Unit Test](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_and_unit_test.yml/badge.svg)](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_and_unit_test.yml) | [![Build Docs](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_docs.yml/badge.svg)](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_docs.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/HydroCouple/HydroCouple/blob/main/License) | [![Build and Package](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_and_package.yml/badge.svg)](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_and_package.yml) | [![Build and Unit Test](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_and_unit_test.yml/badge.svg)](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_and_unit_test.yml) | [![Build Docs](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_docs.yml/badge.svg)](https://github.com/HydroCouple/HydroCouple/actions/workflows/build_docs.yml)
 
 ---
 
@@ -46,7 +46,7 @@ HydroCouple version **2.0.0-beta.1** defines eight header files — each targeti
 | `hydrocouplecomponentabi.h` | *(global, `extern "C"`)* | The component-loading convention: two C entry points and a toolchain/interface ABI stamp a host checks before crossing a vtable |
 | `hydrocoupletemporal.h` | `HydroCouple::Temporal` | Time representation, time-marching components, time-series data items |
 | `hydrocouplespatial.h` | `HydroCouple::Spatial` | OGC Simple Features geometry, UGRID-congruent bulk mesh views, networks, rasters, regular grids |
-| `hydrocouplespatialwkb.h` | *(global)* | C-compatible OGC WKB binary geometry structures |
+| `hydrocouplespatialwkb.h` | `HydroCouple::Spatial::WKB` | OGC WKB type codes and plain structures for decoded geometries |
 | `hydrocouplespatiotemporal.h` | `HydroCouple::SpatioTemporal` | Combined spatio-temporal component data items |
 
 All interfaces have virtual destructors and are designed to be implemented by concrete model components, with a name convention of `I` prefix (e.g., `IModelComponent`, `IOutput`). Field data moves exclusively through the typed hyperslab API (`getValuesInto`/`setValuesFrom` over `BufferDescriptor` — a DLPack-style dtype/shape/strides/memory-space descriptor), making exchange `memcpy`-able and directly compatible with SIMD, MPI datatypes, HDF5 hyperslabs, GPU staging, and NumPy.
@@ -62,11 +62,11 @@ All interfaces have virtual destructors and are designed to be implemented by co
 - **C++20** — `std::span`, `std::unique_ptr`, `constexpr`, and `[[nodiscard]]` throughout.
 - **ABI-versioned** — `HydroCouple::HYDROCOUPLE_ABI_VERSION = 5`, stamped into every component library and checked by the host before any vtable is crossed.
 - **Signal/Slot** — lightweight, type-safe observer pattern (`ISignal<Args...>` / `ISlot<Args...>`) built into the interface hierarchy, with no Qt or OpenMI dependencies.
-- **OGC + UGRID friendly** — geometry hierarchy follows the OGC Simple Features Access (SFA) specification; WKB structures match ISO 19125 binary encoding; `IMeshView` exposes UGRID-congruent structure-of-arrays mesh access.
+- **OGC + UGRID friendly** — geometry hierarchy follows the OGC Simple Features Access (SFA) specification; WKB type codes and decoded structures follow the ISO 19125 definitions (the packed byte stream is read and written with the helpers, never overlaid with the structures); `IMeshView` exposes UGRID-congruent structure-of-arrays mesh access.
 - **Python bindings** — a 1:1 ABC mirror of the standard plus a zero-copy Cython bridge in both directions: load compiled C++ components from Python, or hand Python components to C++ workflows (see [`python/`](python/README.md)).
 - **Cross-platform** — tested on Linux (x64), macOS (Apple Silicon), and Windows (x64) via GitHub Actions.
 - **CMake package** — installs `HydroCoupleConfig.cmake` and `HydroCoupleConfigVersion.cmake` with `SameMajorVersion` compatibility.
-- **vcpkg port** — first-class vcpkg support; installable as `hydrocouple`.
+- **vcpkg port** — an overlay port in [`ports/`](ports/hydrocouple), installable as `hydrocouple`.
 - **NuGet packaging** — CPack generates `.nupkg` files per platform via GitHub Packages.
 
 ---
@@ -104,7 +104,7 @@ HydroCouple/
 │   ├── hydrocouplehelpers.h    # Helpers + normative transition tables (HydroCouple::Helpers)
 │   ├── hydrocoupletemporal.h   # Temporal interfaces (HydroCouple::Temporal)
 │   ├── hydrocouplespatial.h    # Geospatial interfaces + IMeshView (HydroCouple::Spatial)
-│   ├── hydrocouplespatialwkb.h # WKB geometry structures (global)
+│   ├── hydrocouplespatialwkb.h # WKB type codes and decoded geometry structures
 │   ├── hydrocouplespatiotemporal.h # Spatio-temporal interfaces (HydroCouple::SpatioTemporal)
 │   └── hydrocoupleversion.h.in # Version header template (configure_file input)
 ├── python/                     # Python bindings (ABCs + zero-copy Cython bridge)
@@ -115,16 +115,19 @@ HydroCouple/
 ├── docs/                       # Doxygen configuration (deployed at site root)
 │   └── vocabulary/             # Generated OWL/SKOS vocabulary (Turtle, JSON-LD, term index)
 ├── tools/
+│   ├── check_release.py        # Refuses a release tag that would publish the wrong thing
 │   └── generate_vocabulary.py  # Regenerates docs/vocabulary/ from the headers
 ├── tests/
 │   ├── CMakeLists.txt          # Test executable: hydrocouple_tests (GTest)
 │   ├── test_core_types.cpp     # Data plane, lifecycle table, reference data item
 │   ├── test_hydrocouple.cpp    # Interface property and enum tests
-│   └── test_spatial_wkb.cpp    # WKB struct layout and enum value tests
+│   ├── test_spatial_wkb.cpp    # WKB codes, structures, and stream read/write against GEOS bytes
+│   └── test_spatial_wkb_names.cpp # WKB header beside global names spelled like its own
 └── .github/workflows/
-    ├── build_and_unit_test.yml # CI: build + ctest on Linux/macOS/Windows
-    ├── build_and_package.yml   # CI: CPack + NuGet publish
-    └── build_docs.yml          # CI: Doxygen + Sphinx co-deployed to GitHub Pages
+    ├── build_and_unit_test.yml # CI: ctest + Python suite on Linux/macOS/Windows
+    ├── build_and_package.yml   # CI: CPack; NuGet publish on a version tag
+    ├── build_docs.yml          # CI: Doxygen + Sphinx co-deployed to GitHub Pages
+    └── release_wheels.yml      # Release: wheels + sdist to PyPI, GitHub release
 ```
 
 ---
@@ -191,11 +194,11 @@ cmake --build build --target package
 ```
 
 Generates:
-- **Windows:** `HydroCouple-2.0.0-beta.1-win64.zip` + `HydroCouple.x64.windows.2.0.0-beta.1.nupkg`
-- **Linux:** `HydroCouple-2.0.0-beta.1-linux.tar.gz` + `HydroCouple.x64.linux.2.0.0-beta.1.nupkg`
-- **macOS:** `HydroCouple-2.0.0-beta.1-macos.tar.gz` + `HydroCouple.arm64.osx.2.0.0-beta.1.nupkg`
+- **Windows:** `HydroCouple-2.0.0-beta.1-win64.zip` + `HydroCouple.amd64.windows.2.0.0-beta.1.nupkg`
+- **Linux:** `HydroCouple-2.0.0-beta.1-Linux.tar.gz` + `HydroCouple.x86_64.linux.2.0.0-beta.1.nupkg`
+- **macOS:** `HydroCouple-2.0.0-beta.1-Darwin.tar.gz` + `HydroCouple.arm64.darwin.2.0.0-beta.1.nupkg`
 
-NuGet packages are published to the [HydroCouple GitHub Packages feed](https://nuget.pkg.github.com/HydroCouple/index.json).
+A version tag publishes the NuGet packages to the [HydroCouple GitHub Packages feed](https://nuget.pkg.github.com/HydroCouple/index.json).
 
 ---
 
@@ -209,6 +212,8 @@ find_package(HydroCouple REQUIRED)
 target_link_libraries(my_model PRIVATE HydroCouple::HydroCouple)
 ```
 
+`HydroCouple_VERSION` is numeric (`2.0.0`) and the same for every pre-release; `HydroCouple_FULL_VERSION` is the full one (`2.0.0-beta.1`).
+
 The `HydroCouple::HydroCouple` target is an `INTERFACE` library. Linking it propagates:
 - Include directory for the HydroCouple headers
 - The `HYDROCOUPLE_LIBRARY` compile definition
@@ -218,7 +223,7 @@ The `HydroCouple::HydroCouple` target is an `INTERFACE` library. Linking it prop
 
 ## Consuming with vcpkg
 
-Add HydroCouple as a dependency in your `vcpkg.json`:
+The port is not in the Microsoft vcpkg registry. Use the copy in this repository as an [overlay port](https://learn.microsoft.com/vcpkg/concepts/overlay-ports). In your `vcpkg.json`:
 
 ```json
 {
@@ -228,17 +233,21 @@ Add HydroCouple as a dependency in your `vcpkg.json`:
 }
 ```
 
-To include unit tests:
+and in your `vcpkg-configuration.json`, with the path to a checkout of this repository:
 
 ```json
 {
-  "dependencies": [
-    { "name": "hydrocouple", "features": ["tests"] }
-  ]
+  "overlay-ports": [ "path/to/HydroCouple/ports" ]
 }
 ```
 
-The vcpkg manifest (`vcpkg.json`) declares the following:
+A version installs this way once it is tagged and its archive's hash is in `ports/hydrocouple/portfile.cmake`. For the current `dev` branch:
+
+```bash
+vcpkg install hydrocouple --head --overlay-ports=path/to/HydroCouple/ports
+```
+
+The manifest in the repository root is for building HydroCouple itself. It declares the following:
 
 | Field | Value |
 |---|---|
@@ -262,11 +271,11 @@ HydroCouple version 2.0.0-beta.1 provides eight header files defining interfaces
 |---|---|---|
 | **`hydrocouple.h`** | `HydroCouple` | Core component lifecycle (`IModelComponent`), the typed hyperslab data plane (`IComponentDataItem::getValuesInto`/`setValuesFrom` over `BufferDescriptor`), exchange items (`IInput`/`IOutput`), `capabilities()` discovery, `errors()` diagnostic queues, signal/slot pattern, units, value definitions, and component metadata |
 | **`hydrocoupledistributed.h`** | `HydroCouple::Distributed` | Transport-neutral distributed execution: `ITransport`, `IDistributedModelComponent`, `IProxyModelComponent` (remote-component stand-ins), and `IPartitionedComponentDataItem` (local virtual ghost/halo entities with epoch-stamped asynchronous synchronization) |
-| **`hydrocouplehelpers.h`** | `HydroCouple::Helpers` | The single deliberate exception to the no-implementation rule: non-normative conveniences (`DataKind` metadata, `BufferDescriptor` arithmetic, typed get/set wrappers) and the two lifecycle transition tables, which are normative |
+| **`hydrocouplehelpers.h`** | `HydroCouple::Helpers` | The single deliberate exception to the no-implementation rule: non-normative conveniences (`DataKind` metadata, `BufferDescriptor` arithmetic, typed get/set wrappers, byte-order-aware WKB stream readers and writers) and the two lifecycle transition tables, which are normative |
 | **`hydrocouplecomponentabi.h`** | *(global, `extern "C"`)* | How a shared library publishes a component: `hydrocouple_component_abi_v1()` (a pure-C stamp of compiler, standard library and its ABI-affecting settings, the Windows C runtime, pointer width and interface ABI) and `hydrocouple_component_info_v1()`, emitted by `HYDROCOUPLE_DECLARE_COMPONENT(InfoType)`. Macros only — code exists only where a component invokes the macro. The interface ABI in the stamp is `static_assert`ed against `HYDROCOUPLE_ABI_VERSION` |
 | **`hydrocoupletemporal.h`** | `HydroCouple::Temporal` | Time representation (`IDateTime`, `ITimeSpan`), time-marching components (`ITimeModelComponent`), and time-series data items with bulk `times()` access |
 | **`hydrocouplespatial.h`** | `HydroCouple::Spatial` | OGC Simple Features geometry hierarchy (`IGeometry`, `IPoint`, `IPolygon`, etc.), `IMeshView` UGRID-congruent bulk mesh access, spatial reference systems, networks, rasters, and regular grids with bulk coordinate/activity arrays |
-| **`hydrocouplespatialwkb.h`** | *(global)* | C-compatible OGC WKB (Well-Known Binary) geometry structures for serialization |
+| **`hydrocouplespatialwkb.h`** | `HydroCouple::Spatial::WKB` | OGC WKB (Well-Known Binary) byte-order and type codes, and plain structures that hold a decoded geometry (a type field in each, so a collection's elements can be told apart). The structures are not the wire layout: a WKB stream is packed and is read and written value by value with the `wkbRead…`/`wkbWrite…` functions in `hydrocouplehelpers.h` |
 | **`hydrocouplespatiotemporal.h`** | `HydroCouple::SpatioTemporal` | Combined spatio-temporal data items (e.g., `ITimeGeometryComponentDataItem`, `ITimeSeriesRasterComponentDataItem`) with canonical dimension orderings (time outermost) |
 
 All interfaces are pure-virtual with an `I` prefix (e.g., `IModelComponent`) and designed for implementation by concrete model components. The interface headers contain no executable code; each specialization documents a canonical dimension ordering so producers and consumers agree on hyperslab layouts without negotiation.
@@ -308,7 +317,8 @@ The [`python/`](python/README.md) package (`hydrocouple`, PEP 440 version `2.0.0
 ```bash
 cd python
 pip install .
-python -m pytest   # 114 tests, incl. header-parsing enum-parity and interop proof
+python setup.py build_ext --inplace   # the tests run against the source tree
+python -m pytest
 ```
 
 ---
@@ -330,9 +340,12 @@ Unit tests are built when `HYDROCOUPLE_BUILD_TESTS=ON`. The test executable is `
 
 **Test file `test_spatial_wkb.cpp`** covers:
 - `WKBByteOrder` enum class values, underlying type (`uint8_t`)
-- `WKBGeometryType` enum class: 2D, Z, M, and ZM type codes
+- `WKBGeometryType` enum class: 2D, Z, M, and ZM type codes, held equal to `IGeometry::GeometryType`
 - `Point`, `PointZ`, `PointM`, `PointZM` struct sizes, `trivially_copyable`, `standard_layout`, `trivially_default_constructible`
-- WKB geometry struct layouts
+- Decoded geometry structures and the `WKBGeometry` unions, told apart through `header.wkbType`
+- Reading and writing WKB byte streams in both byte orders, against streams written by GEOS, and refusing truncated or hostile input
+
+**Test file `test_spatial_wkb_names.cpp`** compiles the WKB header after global declarations of `Point`, `LinearRing`, `WKBPoint` and others (on macOS, the system's own `::Point`).
 
 ```bash
 # Build and run tests
@@ -348,15 +361,18 @@ The Python bindings carry their own pytest suite, including enum-parity checks t
 
 ## Continuous Integration
 
-Three GitHub Actions workflows run on every push and pull request to `master` and `dev`:
+Four GitHub Actions workflows build, test and release the project:
 
-| Workflow file | Name | What it does | Platforms |
-|---|---|---|---|
-| `build_and_unit_test.yml` | **Build and Unit Test** | Configures with `HYDROCOUPLE_BUILD_TESTS=ON`, builds, and runs `ctest` | ubuntu-latest (x64-linux), macos-latest (arm64-osx), windows-latest (x64-windows) |
-| `build_and_package.yml` | **Build and Package** | Configures with `HYDROCOUPLE_BUILD_TESTS=OFF`, runs CPack to produce `.tar.gz`/`.zip`/`.nupkg`, pushes NuGet packages to GitHub Packages | ubuntu-latest, macos-latest, windows-latest |
-| `build_docs.yml` | **Build Documentation** | Installs Doxygen + Graphviz, builds HTML docs, deploys to GitHub Pages, uploads `hydrocouple_docs.tar.gz` artifact | ubuntu-latest |
+| Workflow file | Name | Runs on | What it does | Platforms |
+|---|---|---|---|---|
+| `build_and_unit_test.yml` | **Build and Unit Test** | pushes and pull requests to `main` and `dev` | Builds with `HYDROCOUPLE_BUILD_TESTS=ON` and runs `ctest`; builds the Python extension and runs its suite, once with PyTorch and JAX installed | Linux x64, macOS arm64, Windows x64 (Python 3.13), and Linux on Python 3.10 and 3.15 |
+| `build_and_package.yml` | **Build and Package** | the same, and `v*` tags | Runs CPack and keeps the `.tar.gz`/`.zip`/`.nupkg` as artifacts; a version tag also pushes the NuGet packages to GitHub Packages | Linux x64, macOS arm64, Windows x64 |
+| `build_docs.yml` | **Documentation** | the same, when documented files change | Builds the Doxygen C++ docs and the Sphinx Python docs; a push to `main` or `dev` deploys them to GitHub Pages | Linux x64 |
+| `release_wheels.yml` | **Release Wheels** | `v*` tags, or by hand | Builds and tests the wheels and the sdist; a version tag publishes them to PyPI and creates the GitHub release, a manual run only builds | Linux x64 and arm64, macOS x64 and arm64, Windows x64 |
 
-All workflows use vcpkg at ref `2025.02.14` and cache packages via the GitHub NuGet feed (`https://nuget.pkg.github.com/HydroCouple/index.json`).
+A version tag publishes only if `tools/check_release.py` accepts it: the tag must name the version `CMakeLists.txt` declares and its commit must be on `main` or `dev`.
+
+The C++ workflows use vcpkg at ref `2026.07.29` and cache packages via the GitHub NuGet feed (`https://nuget.pkg.github.com/HydroCouple/index.json`).
 
 ---
 

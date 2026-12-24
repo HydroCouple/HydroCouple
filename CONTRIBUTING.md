@@ -43,7 +43,7 @@ HydroCouple is a community-driven open source project. All contributors are welc
 
 The Technical Manager is responsible for:
 
-- Maintaining the integrity and health of the `master`, `dev`, and experimental branches.
+- Maintaining the integrity and health of the `main`, `dev`, and experimental branches.
 - Setting and enforcing coding standards, testing requirements, and documentation guidelines.
 - Triaging issues and pull requests in a timely manner.
 - Making final decisions on merges, releases, and branch management.
@@ -60,7 +60,7 @@ The Technical Manager role is a single point of authority, which must be protect
 
 - In the event the Technical Manager is unavailable for an extended period (e.g., travel, illness, or leave), they may designate a **Temporary Delegate** with equivalent merge and release authority. The delegation will be announced publicly in GitHub Discussions.
 - If the Technical Manager steps down permanently, the outgoing manager will nominate a successor from the active contributor community. The nomination is subject to a community feedback period of at least two weeks before taking effect.
-- In the absence of a named delegate and in urgent situations (e.g., a critical security fix), any two senior community reviewers may jointly approve and merge a patch to `master`, with a written rationale posted to GitHub Discussions immediately afterward.
+- In the absence of a named delegate and in urgent situations (e.g., a critical security fix), any two senior community reviewers may jointly approve and merge a patch to `main`, with a written rationale posted to GitHub Discussions immediately afterward.
 
 ---
 
@@ -181,7 +181,7 @@ Interfaces explicitly marked experimental carry no backward compatibility guaran
 
 | Branch                    | Purpose                                                                                     |
 |---------------------------|---------------------------------------------------------------------------------------------|
-| `master`                  | Stable, production-ready code. Only receives merges from release candidates.                |
+| `main`                  | Stable, production-ready code. Only receives merges from release candidates.                |
 | `dev`                     | Integration branch for ongoing development. All feature and bug-fix branches target here.   |
 | `experimental/<name>`     | Sandboxed branches for exploratory or breaking interface work. See Section 15.              |
 | `bugfix/<issue-id>-desc`  | Short-lived branches forked from `dev` to address specific bug reports.                     |
@@ -237,7 +237,7 @@ Before requesting review, confirm that your PR:
 
 ### Merge Policy
 
-- Merges into `master` are performed exclusively by the Technical Manager at release time.
+- Merges into `main` are performed exclusively by the Technical Manager at release time.
 - Squash merging is preferred for `bugfix` and `feature` branches to keep the `dev` history clean.
 - Merge commits are used when integrating `dev` into a `release` branch to preserve the full history.
 
@@ -247,15 +247,18 @@ Before requesting review, confirm that your PR:
 
 All pull requests are automatically tested via the project's CI pipeline (GitHub Actions) before human review begins. A failing CI pipeline will block merge regardless of approvals.
 
-Three workflows run on every push and pull request to `master` and `dev`:
+Four GitHub Actions workflows build, test and release the project:
 
-| Workflow file | Name | What it does | Platforms |
-|---|---|---|---|
-| `build_and_unit_test.yml` | **Build and Unit Test** | Configures with `HYDROCOUPLE_BUILD_TESTS=ON`, builds, and runs `ctest` | ubuntu-latest (x64-linux), macos-latest (arm64-osx), windows-latest (x64-windows) |
-| `build_and_package.yml` | **Build and Package** | Configures with `HYDROCOUPLE_BUILD_TESTS=OFF`, runs CPack to produce `.tar.gz`/`.zip`/`.nupkg`, pushes NuGet packages to GitHub Packages | ubuntu-latest, macos-latest, windows-latest |
-| `build_docs.yml` | **Documentation** | Builds the Doxygen C++ docs and the Sphinx Python docs and co-deploys them to GitHub Pages | ubuntu-latest |
+| Workflow file | Name | Runs on | What it does | Platforms |
+|---|---|---|---|---|
+| `build_and_unit_test.yml` | **Build and Unit Test** | pushes and pull requests to `main` and `dev` | Builds with `HYDROCOUPLE_BUILD_TESTS=ON` and runs `ctest`; builds the Python extension and runs its suite, once with PyTorch and JAX installed | Linux x64, macOS arm64, Windows x64 (Python 3.13), and Linux on Python 3.10 and 3.15 |
+| `build_and_package.yml` | **Build and Package** | the same, and `v*` tags | Runs CPack and keeps the `.tar.gz`/`.zip`/`.nupkg` as artifacts; a version tag also pushes the NuGet packages to GitHub Packages | Linux x64, macOS arm64, Windows x64 |
+| `build_docs.yml` | **Documentation** | the same, when documented files change | Builds the Doxygen C++ docs and the Sphinx Python docs; a push to `main` or `dev` deploys them to GitHub Pages | Linux x64 |
+| `release_wheels.yml` | **Release Wheels** | `v*` tags, or by hand | Builds and tests the wheels and the sdist; a version tag publishes them to PyPI and creates the GitHub release, a manual run only builds | Linux x64 and arm64, macOS x64 and arm64, Windows x64 |
 
-All workflows use vcpkg at ref `2025.02.14` and cache packages via the GitHub NuGet feed. The Sphinx build runs with `-W`, so a documentation warning fails the build.
+A version tag publishes only if `tools/check_release.py` accepts it: the tag must name the version `CMakeLists.txt` declares and its commit must be on `main` or `dev`.
+
+The C++ workflows use vcpkg at ref `2026.07.29` and cache packages via the GitHub NuGet feed. The Sphinx build runs with `-W`, so a documentation warning fails the build.
 
 Contributors are expected to build and run the test suite locally before opening a PR to minimize unnecessary CI failures. Build instructions are in the [README](./README.md#building).
 

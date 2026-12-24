@@ -20,6 +20,7 @@
 #include <span>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace HydroCouple;
@@ -877,6 +878,24 @@ TEST(WiringTest, AddConsumerCarriesTheProviderRole)
     using AddConsumer = void (IOutput::*)(IInput *, const IIdentity *);
     AddConsumer add = &IOutput::addConsumer;
     EXPECT_NE(add, nullptr);
+}
+
+TEST(WiringTest, MultiInputAnswersCanConsumeWithAndWithoutARole)
+{
+    // Both forms must resolve through an IMultiInput. The two-argument one is
+    // IInput's, kept visible by the using-declaration; the role-qualified one
+    // takes its role explicitly, because a default there makes the first
+    // ambiguous. An ambiguous call here is a compile error, which is the test.
+    static_assert(std::is_same_v<
+                  decltype(std::declval<const IMultiInput &>().canConsume(
+                      std::declval<IOutput *>(), std::declval<std::string &>())),
+                  bool>);
+    static_assert(std::is_same_v<
+                  decltype(std::declval<const IMultiInput &>().canConsume(
+                      std::declval<IOutput *>(), std::declval<std::string &>(),
+                      std::declval<const IIdentity *>())),
+                  bool>);
+    SUCCEED();
 }
 
 TEST(TransportTest, RequestsHaveABoundedWait)

@@ -15,13 +15,10 @@ import sys
 _PACKAGE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 sys.path.insert(0, _PACKAGE_ROOT)
 
-try:
-    import hydrocouple
-    version = hydrocouple.__version__
-    release = hydrocouple.__version__
-except Exception:
-    version = '2.0.0b1'
-    release = version
+import hydrocouple  # noqa: E402  (autodoc needs it, so a failure must show)
+
+version = hydrocouple.__version__
+release = hydrocouple.__version__
 
 # -- General configuration ------------------------------------------------
 

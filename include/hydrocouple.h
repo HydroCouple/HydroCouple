@@ -2676,7 +2676,11 @@ namespace HydroCouple
      */
     virtual ~IMultiInput() = default;
 
-    //! The two-argument overload from IInput stays visible beside the role-qualified one below.
+    //! The two-argument overload from IInput stays visible beside the role-qualified
+    //! one below. On a multi-input it asks the question with no role, so it must
+    //! answer as canConsume(provider, message, nullptr) does. The role-qualified
+    //! overload therefore takes its role explicitly: a default there would make a
+    //! two-argument call through IMultiInput ambiguous.
     using IInput::canConsume;
 
     /*!
@@ -2702,10 +2706,12 @@ namespace HydroCouple
      * \brief canConsume checks if the provider can supply data to this consumer.
      * \param[in] provider is the IOutput that can supply the data to this IInput.
      * \param[out] message is the error message from the canConsume function.
-     * \param[in] providerRoleIdentifier is the IIdentity label specifying where to add the provider.
+     * \param[in] providerRoleIdentifier is the IIdentity label specifying where to add the
+     * provider (one of providerLabels()), or nullptr for none. It has no default: the
+     * two-argument overload inherited from IInput is the no-role form.
      * \return boolean indicating whether the provider can supply data to this consumer.
      */
-    [[nodiscard]] virtual bool canConsume(IOutput *provider, std::string &message, const IIdentity *providerRoleIdentifier = nullptr) const = 0;
+    [[nodiscard]] virtual bool canConsume(IOutput *provider, std::string &message, const IIdentity *providerRoleIdentifier) const = 0;
 
     /*!
      * \brief Records a provider in a role.
