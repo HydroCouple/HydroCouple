@@ -1276,8 +1276,9 @@ class FixtureGeometryItem final : public FixtureItemBase,
 {
 public:
     FixtureGeometryItem()
-        : FixtureItemBase("shapes", {2}, {&m_dimension}), m_square(2.0), m_point(1.0, 1.0)
+        : FixtureItemBase("shapes", {2}, {}), m_square(2.0), m_point(1.0, 1.0)
     {
+        setDimensions({&m_dimension});
         m_point.m_index = 1;
     }
     [[nodiscard]] Spatial::IGeometry::GeometryType geometryType() const override
@@ -1419,7 +1420,10 @@ class FixtureRasterItem final : public FixtureItemBase,
 {
 public:
     FixtureRasterItem()
-        : FixtureItemBase("elevation", {1, 2, 3}, {&m_band, &m_y, &m_x}) {}
+        : FixtureItemBase("elevation", {1, 2, 3}, {})
+    {
+        setDimensions({&m_band, &m_y, &m_x});
+    }
     [[nodiscard]] Spatial::IRaster *raster() const override { return const_cast<FixtureRaster *>(&m_raster); }
     [[nodiscard]] IDimension *xDimension() const override { return const_cast<FixtureDimension *>(&m_x); }
     [[nodiscard]] IDimension *yDimension() const override { return const_cast<FixtureDimension *>(&m_y); }

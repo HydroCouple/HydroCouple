@@ -26,7 +26,7 @@ def methods(path: Path):
     interface ``cppclass`` of the file, a declaration that runs over several
     lines joined into one."""
     cls, cls_indent, pending, start = None, 0, None, 0
-    for number, raw in enumerate(path.read_text().splitlines(), 1):
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.split("#")[0].rstrip()
         text = line.strip()
         if not text:

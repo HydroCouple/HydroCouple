@@ -7,6 +7,7 @@ tables and compares every (from, to) pair against the Python functions.
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -47,11 +48,14 @@ def cpp_tables(tmp_path_factory):
     work = tmp_path_factory.mktemp("parity")
     source = work / "tables.cpp"
     source.write_text(_PROGRAM % {"nc": len(ComponentStatus),
-                                  "nw": len(WorkflowStatus)})
+                                  "nw": len(WorkflowStatus)}, encoding="utf-8")
     binary = work / "tables"
-    build = subprocess.run([compiler, "-std=c++20", f"-I{INCLUDE_DIR}",
+    # MinGW: without -static the program needs its runtime DLLs on PATH.
+    static = ["-static"] if sys.platform == "win32" else []
+    build = subprocess.run([compiler, "-std=c++20", *static, f"-I{INCLUDE_DIR}",
                             str(source), "-o", str(binary)],
-                           capture_output=True, text=True)
+                           capture_output=True, encoding="utf-8",
+                           errors="replace")
     assert build.returncode == 0, build.stderr
     run = subprocess.run([str(binary)], capture_output=True, text=True,
                          check=True)

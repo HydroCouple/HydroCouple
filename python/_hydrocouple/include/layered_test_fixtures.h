@@ -107,6 +107,15 @@ public:
     }
 
 protected:
+    /// For an item whose dimensions are its own members: called from its
+    /// constructor's body, once they exist. IDimension is a virtual base, so
+    /// converting a pointer to a dimension reads the dimension, and doing it
+    /// for this base's constructor would read one not yet constructed.
+    void setDimensions(std::vector<IDimension *> dimensions)
+    {
+        m_dimensions = std::move(dimensions);
+    }
+
     void emit(const std::shared_ptr<IComponentDataItemValueChanged> &) override {}
     using QuietIdentity<IComponentDataItem>::emit;
 

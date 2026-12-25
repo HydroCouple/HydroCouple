@@ -48,7 +48,8 @@ def _build_posix(source, library, defines, extra):
     command = [*compiler, "-std=c++20", "-shared", "-fPIC",
                f"-I{INCLUDE_DIR}", *(f"-D{d}" for d in defines), *extra,
                str(source), "-o", str(library)]
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True,
+                            encoding="utf-8", errors="replace")
     if result.returncode != 0:
         pytest.fail(f"component compile failed:\n{' '.join(command)}\n"
                     f"{result.stderr}")

@@ -24,7 +24,7 @@ STANDARD_C_COMPAT = {"<stdint.h>", "<stddef.h>"}
 
 
 def include_lines(header: Path):
-    for number, line in enumerate(header.read_text().splitlines(), 1):
+    for number, line in enumerate(header.read_text(encoding="utf-8").splitlines(), 1):
         if re.match(r"\s*#\s*include\b", line):
             yield number, line.strip()
 
@@ -57,15 +57,15 @@ def test_the_interface_compiles_with_nothing_but_itself(tmp_path):
     tu = tmp_path / "alone.cpp"
     tu.write_text("".join(f'#include "{h.name}"\n' for h in HEADERS
                           if h.name != "version.h")
-                  + "int main() { return 0; }\n")
+                  + "int main() { return 0; }\n", encoding="utf-8")
     result = subprocess.run(
         [compiler, "-std=c++20", "-fsyntax-only", f"-I{INCLUDE_DIR}", str(tu)],
-        capture_output=True, text=True)
+        capture_output=True, encoding="utf-8", errors="replace")
     assert result.returncode == 0, result.stderr
 
 
 def test_the_differentiation_contract_is_in_the_interface():
-    text = (INCLUDE_DIR / "hydrocouple.h").read_text()
+    text = (INCLUDE_DIR / "hydrocouple.h").read_text(encoding="utf-8")
     for name in ("class IDifferentiableModelComponent",
                  "class IDifferentiableAdaptedOutput",
                  "struct DifferentialEntry",

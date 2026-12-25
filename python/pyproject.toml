@@ -68,8 +68,10 @@ test-requires = ["pytest", "setuptools>=77"]
 # The suite runs against the installed wheel, so nothing may put the source tree
 # (which has no compiled modules) ahead of it: importlib mode keeps pytest from
 # inserting python/ on sys.path, and the ini's pythonpath "." is narrowed to
-# tests/. Tests that compile C++ skip where no compiler is available.
-test-command = "pytest {package}/tests -q -p no:cacheprovider --import-mode=importlib -o pythonpath={package}/tests"
+# tests/ (relative to this file; pytest splits the value as a shell would, which
+# strips the backslashes of a Windows path). Tests that compile C++ skip where
+# no compiler is available.
+test-command = "pytest {package}/tests -q -p no:cacheprovider --import-mode=importlib -o pythonpath=tests"
 
 [tool.cibuildwheel.macos]
 archs = ["x86_64", "arm64"]

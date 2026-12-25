@@ -45,7 +45,7 @@ def test_a_matching_release_passes_and_writes_its_outputs(
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     assert check.main(["--tag", f"v{DECLARED}", "--dist", str(dist)]) == 0
     expected = "true" if "-" in DECLARED else "false"
-    assert output.read_text() == (
+    assert output.read_text(encoding="utf-8") == (
         f"version={VERSION}\nprerelease={expected}\n")
 
 
