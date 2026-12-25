@@ -261,5 +261,7 @@ verification/
 # Local development plans
 /plans/
 
-# Local review documents (kept out of the repository)
+# Local review and planning documents (kept out of the repository)
 /docs/*REVIEW*.md
+/docs/python_bindings_strategy.md
+/python/UPDATE_PLAN.md
