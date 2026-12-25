@@ -44,6 +44,26 @@ def test_the_vcpkg_version_is_the_declared_one(manifest):
     assert data["version-semver"] == declared_version()
 
 
+def _citation(key):
+    """The values of a top-level scalar or an author field in CITATION.cff."""
+    text = (REPOSITORY / "CITATION.cff").read_text(encoding="utf-8")
+    software = text.split("preferred-citation:")[0]
+    return re.findall(rf'^[-\s]*{key}: "?([^"\n]+)"?$', software, re.MULTILINE)
+
+
+def test_the_cited_version_is_the_declared_one():
+    assert _citation("version") == [declared_version()]
+
+
+def test_zenodo_and_the_citation_file_agree():
+    zenodo = json.loads((REPOSITORY / ".zenodo.json").read_text(encoding="utf-8"))
+    assert _citation("title") == [zenodo["title"]]
+    assert _citation("orcid") == ["https://orcid.org/" + creator["orcid"]
+                                  for creator in zenodo["creators"]]
+    # Zenodo takes the version from the release's tag.
+    assert "version" not in zenodo
+
+
 def test_the_licence_copy_is_the_licence():
     assert ((PYTHON_DIR / "LICENSE").read_text(encoding="utf-8")
             == (REPOSITORY / "License").read_text(encoding="utf-8"))

@@ -260,3 +260,6 @@ verification/
 
 # Local development plans
 /plans/
+
+# Local review documents (kept out of the repository)
+/docs/*REVIEW*.md

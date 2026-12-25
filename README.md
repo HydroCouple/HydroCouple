@@ -95,6 +95,7 @@ HydroCouple/
 ├── License                     # MIT License
 ├── CHANGELOG.md                # Release notes
 ├── CITATION.cff                # Citation metadata
+├── .zenodo.json                # Metadata for the Zenodo archive of each release
 ├── cmake/
 │   └── HydroCoupleConfig.cmake.in  # CMake package config template
 ├── include/
@@ -410,6 +411,10 @@ https://doi.org/10.1016/j.envsoft.2018.07.015
   doi     = {10.1016/j.envsoft.2018.07.015}
 }
 ```
+
+Please also name the version you used. Each GitHub release made after 2.0.0-alpha.1
+is archived on [Zenodo](https://zenodo.org/) with a DOI of its own; cite that DOI once
+the release has one.
 
 ORCID: [0000-0002-9859-2264](https://orcid.org/0000-0002-9859-2264)
 

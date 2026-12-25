@@ -51,8 +51,7 @@
 - Python: the loader no longer depends on `dlfcn.h`, which stopped the
   extension compiling on Windows. Library loading is in
   `_hydrocouple/src/dynamic_library.cpp`, with a `LoadLibraryExW` path
-  for Windows (written and type-checked against stub declarations; not
-  yet built or run on Windows).
+  for Windows. The extension now builds and passes its suite there.
 
 - `hydrocouplespatialwkb.h` no longer declares anything in the global
   namespace. Its `Point` collided with the `::Point` of macOS's own headers
@@ -131,6 +130,10 @@
 - CI runs the Python suite on Linux, macOS and Windows, on Python 3.10, 3.13
   and 3.15, and once with PyTorch and JAX, whose tests were always skipped.
   The release workflow installs and tests the sdist.
+- Releases are archived on Zenodo with a DOI: `.zenodo.json` describes the
+  record. `CITATION.cff` now names the software, and the 2018 article is its
+  preferred citation; it used to give the article's title and DOI as the
+  software's own.
 - `find_package(HydroCouple)` sets `HydroCouple_FULL_VERSION`
   (`2.0.0-beta.1`); `HydroCouple_VERSION` stays numeric.
 
@@ -274,7 +277,6 @@ Turtle and JSON-LD are the same graph). The headers remain normative.
   every header, obsolete Doxyfile options and a hard-coded Graphviz path
   removed, README links resolve (GitHub-style heading ids; the changelog and
   the Python README are pages of the site).
-- `docs/INTERFACE_REVIEW.md` is marked as the historical August 2026 review.
 - The vcpkg port's version follows the release.
 - **Python wheels on release.** A `v*` tag runs `release_wheels.yml`:
   cibuildwheel builds `hydrocouple` for CPython 3.10–3.13 on Linux
@@ -623,7 +625,7 @@ the old integers must be remapped.
 
 ## 2.0.0-alpha.1 — 2026-08-22
 
-Breaking modernization of the interface standard for HPC, GPU, and cloud execution. Header-only; C++20; MIT. See `docs/INTERFACE_REVIEW.md` for the full rationale.
+Breaking modernization of the interface standard for HPC, GPU, and cloud execution. Header-only; C++20; MIT.
 
 Two design principles govern the release: the interface headers contain **no executable code** (pure virtual declarations, enums, and plain aggregates only — the few genuinely shared conveniences live in the explicitly non-normative `hydrocouplehelpers.h`, which may be ignored entirely), and **no speculative abstraction** (every interface earns its place against a concrete consumer; unused vocabulary was cut).
 

@@ -1,5 +1,12 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite it as below."
+type: software
+title: "HydroCouple"
+message: "If you use HydroCouple, please cite the article below, and the version of the software you used."
+abstract: >-
+  HydroCouple is an open interface standard for coupling environmental and
+  water resources models: header-only C++20 interfaces for component
+  lifecycle, exchange items, spatial and temporal data, distributed execution
+  and differentiation, with Python bindings.
 authors:
 - family-names: "Buahin"
   given-names: "Caleb"
@@ -7,8 +14,32 @@ authors:
 - family-names: "Horsburgh"
   given-names: "Jeffery S."
   orcid: "https://orcid.org/0000-0002-0768-3196"
-title: "Advancing the Open Modeling Interface (OpenMI) for integrated water resources modeling"
 version: 2.0.0-beta.1
-doi: 10.1016/j.envsoft.2018.07.015
 date-released: 2026-11-13
-url: "https://github.com/hydrocouple/hydrocouple"
+license: MIT
+repository-code: "https://github.com/HydroCouple/HydroCouple"
+url: "https://hydrocouple.org/HydroCouple/"
+keywords:
+- model coupling
+- integrated environmental modeling
+- component-based modeling
+- water resources modeling
+- OpenMI
+- interface standard
+- high-performance computing
+preferred-citation:
+  type: article
+  title: "Advancing the Open Modeling Interface (OpenMI) for integrated water resources modeling"
+  authors:
+  - family-names: "Buahin"
+    given-names: "Caleb A."
+    orcid: "https://orcid.org/0000-0002-9859-2264"
+  - family-names: "Horsburgh"
+    given-names: "Jeffery S."
+    orcid: "https://orcid.org/0000-0002-0768-3196"
+  journal: "Environmental Modelling & Software"
+  year: 2018
+  volume: 108
+  start: 133
+  end: 153
+  doi: 10.1016/j.envsoft.2018.07.015
