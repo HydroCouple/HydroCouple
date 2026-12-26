@@ -1,0 +1,85 @@
+[build-system]
+requires = ["setuptools>=77", "wheel", "Cython>=3.0", "numpy>=1.21"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hydrocouple"
+dynamic = ["version"]
+description = "Python interface definitions for the HydroCouple component-based modeling framework"
+readme = "README.md"
+requires-python = ">=3.10"
+# An SPDX expression (setuptools >= 77); the TOML-table form and License
+# classifiers are deprecated and stop building on 2027-02-18.
+license = "MIT"
+# A copy of the repository's License: a license file must lie inside the package
+# directory. tests/test_packaging.py holds the two equal.
+license-files = ["LICENSE"]
+authors = [
+    {name = "Caleb Buahin"},
+]
+dependencies = [
+    "numpy>=1.21",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Cython",
+    "Topic :: Scientific/Engineering :: Hydrology",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+# The overlays; the core package and the interface never need either.
+torch = ["torch>=2.1"]
+jax = ["jax>=0.4.31"]
+
+[project.urls]
+Homepage = "https://github.com/HydroCouple/HydroCouple"
+
+[tool.setuptools]
+# Only what package-data names goes into a wheel. The default would add every
+# file the sdist carries, among them 10 MB of C++ that Cython generated.
+include-package-data = false
+
+[tool.setuptools.package-data]
+hydrocouple = ["py.typed"]
+
+[tool.setuptools.packages.find]
+include = ["hydrocouple*", "_hydrocouple*"]
+
+[tool.cibuildwheel]
+# CPython 3.10-3.15 on 64-bit Linux (glibc), macOS and Windows. manylinux_2_28
+# carries a C++20-capable GCC.
+build = "cp310-* cp311-* cp312-* cp313-* cp314-* cp315-*"
+skip = "*-musllinux_* *-win32 *_i686"
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+# setuptools: tests/component_build.py compiles the test components with the
+# toolchain the extension was built with (MSVC on Windows), because the loader
+# refuses a library whose ABI stamp differs from the extension's.
+test-requires = ["pytest", "setuptools>=77"]
+# The suite runs against the installed wheel, so nothing may put the source tree
+# (which has no compiled modules) ahead of it: importlib mode keeps pytest from
+# inserting python/ on sys.path, and the ini's pythonpath "." is narrowed to
+# tests/ (relative to this file; pytest splits the value as a shell would, which
+# strips the backslashes of a Windows path). Tests that compile C++ skip where
+# no compiler is available.
+test-command = "pytest {package}/tests -q -p no:cacheprovider --import-mode=importlib -o pythonpath=tests"
+
+[tool.cibuildwheel.macos]
+archs = ["x86_64", "arm64"]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+
+[tool.cibuildwheel.windows]
+archs = ["AMD64"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]

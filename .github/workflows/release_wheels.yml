@@ -1,0 +1,151 @@
+name: Release Wheels
+
+# Builds the `hydrocouple` Python package for every supported platform.
+# Pushing a version tag also publishes it to PyPI and creates the GitHub
+# release; whether that is a pre-release or a full release follows from the
+# version itself:
+#
+#   v2.0.0-alpha.1, v2.0.0-beta.1, v2.0.0-rc.1
+#       PyPI pre-release 2.0.0a1 / 2.0.0b1 / 2.0.0rc1 (once a full release
+#       exists, pip installs it only with --pre or an exact pin); GitHub
+#       release marked pre-release
+#   v2.0.0
+#       full release on PyPI (what `pip install hydrocouple` picks) and the
+#       latest GitHub release
+#
+# The tag must name the version CMakeLists.txt declares (project VERSION plus
+# HYDROCOUPLE_VERSION_SUFFIX), which is the version setup.py builds, and its
+# commit must be on main or dev: tools/check_release.py refuses anything else
+# before it is uploaded. A manual run builds and uploads the artifacts without
+# publishing.
+#
+# Publishing uses PyPI trusted publishing: the PyPI project `hydrocouple` must
+# list this repository, this workflow file and the `pypi` environment as a
+# trusted publisher. No API token is stored.
+
+on:
+  push:
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: Wheels (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Native runners for each architecture; macOS builds x86_64 and arm64
+        # (see [tool.cibuildwheel] in python/pyproject.toml).
+        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build and test wheels
+        uses: pypa/cibuildwheel@v4.4.0
+        with:
+          package-dir: python
+          output-dir: wheelhouse
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build sdist
+        # setup.py's sdist step vendors the interface headers and the version,
+        # so the sdist builds a wheel without the repository around it.
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --sdist python --outdir dist
+
+      # From the sdist alone, as pip does where there is no wheel. The options
+      # are the wheel tests' (see [tool.cibuildwheel] in python/pyproject.toml);
+      # pytest reads pythonpath relative to python/, where the ini file is.
+      - name: Install and test the sdist
+        run: |
+          python -m pip install pytest "setuptools>=77" dist/*.tar.gz
+          pytest python/tests -q -p no:cacheprovider --import-mode=importlib -o pythonpath=tests
+
+      - name: Upload sdist
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  publish:
+    name: Publish to PyPI
+    needs: [ wheels, sdist ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/hydrocouple
+    permissions:
+      id-token: write
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          # The release check looks for the tagged commit on the branches.
+          fetch-depth: 0
+
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # The version decides pre-release or release (see the head of this file).
+      - name: Check the release
+        id: version
+        run: python3 tools/check_release.py --tag "$GITHUB_REF_NAME" --dist dist --pypi --branches origin/main origin/dev
+
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          # Re-running the failed jobs after a partial upload publishes only
+          # what is missing. The check above refuses a file that PyPI holds
+          # with other contents, which this option would pass over.
+          skip-existing: true
+
+  github-release:
+    name: GitHub release
+    needs: [ publish ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
+          prerelease: ${{ needs.publish.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.publish.outputs.prerelease == 'true' && 'false' || 'true' }}

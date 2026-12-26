@@ -1,0 +1,41 @@
+{
+  "title": "HydroCouple",
+  "upload_type": "software",
+  "description": "<p>HydroCouple (<a href=\"https://github.com/HydroCouple/HydroCouple\">github.com/HydroCouple/HydroCouple</a>) is an open interface standard for coupling environmental and water resources models. It is a set of header-only C++20 interfaces for component lifecycle, exchange items, spatial and temporal data, distributed execution and differentiation, with Python bindings that let C++ and Python components be coupled in either direction.</p><p>It extends the Open Modeling Interface (OpenMI) concepts described in Buahin and Horsburgh (2018), <a href=\"https://doi.org/10.1016/j.envsoft.2018.07.015\">doi:10.1016/j.envsoft.2018.07.015</a>.</p>",
+  "creators": [
+    {
+      "name": "Buahin, Caleb",
+      "orcid": "0000-0002-9859-2264"
+    },
+    {
+      "name": "Horsburgh, Jeffery S.",
+      "orcid": "0000-0002-0768-3196"
+    }
+  ],
+  "license": "mit",
+  "keywords": [
+    "model coupling",
+    "integrated environmental modeling",
+    "component-based modeling",
+    "water resources modeling",
+    "OpenMI",
+    "interface standard",
+    "high-performance computing"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/HydroCouple/HydroCouple",
+      "relation": "isSupplementTo",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "https://hydrocouple.org/HydroCouple/",
+      "relation": "isDocumentedBy"
+    },
+    {
+      "identifier": "10.1016/j.envsoft.2018.07.015",
+      "relation": "isDescribedBy",
+      "resource_type": "publication-article"
+    }
+  ]
+}
