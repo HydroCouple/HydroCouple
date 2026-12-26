@@ -6,8 +6,9 @@ name: Release Wheels
 # version itself:
 #
 #   v2.0.0-alpha.1, v2.0.0-beta.1, v2.0.0-rc.1
-#       PyPI pre-release 2.0.0a1 / 2.0.0b1 / 2.0.0rc1 (pip installs it only
-#       with --pre or an exact pin); GitHub release marked pre-release
+#       PyPI pre-release 2.0.0a1 / 2.0.0b1 / 2.0.0rc1 (once a full release
+#       exists, pip installs it only with --pre or an exact pin); GitHub
+#       release marked pre-release
 #   v2.0.0
 #       full release on PyPI (what `pip install hydrocouple` picks) and the
 #       latest GitHub release

@@ -32,8 +32,10 @@ on:
       - '.github/workflows/build_docs.yml'
   workflow_dispatch:
 
+# Deployments queue behind one another. A pull request or a tag only builds, so
+# each has its own group: in a shared one, a waiting run is cancelled by the next.
 concurrency:
-  group: pages
+  group: pages-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/')) && github.ref || 'deploy' }}
   cancel-in-progress: false
 
 permissions:

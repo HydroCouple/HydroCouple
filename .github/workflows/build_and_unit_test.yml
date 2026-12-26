@@ -19,6 +19,12 @@ env:
 jobs:
   build_and_unit_test:
     name: Build and Unit Test
+    # A push to dev already runs this for the same commit, so the pull request
+    # from dev to main does not repeat it (macOS runners are scarce).
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name != github.repository
+      || github.head_ref != 'dev'
     strategy:
       fail-fast: false
       matrix:
@@ -155,6 +161,12 @@ jobs:
   # leg has PyTorch and JAX, without which the overlay tests skip.
   python_bindings:
     name: Python Bindings (${{ matrix.os }}, ${{ matrix.python }}${{ matrix.overlays && ', overlays' || '' }})
+    # A push to dev already runs this for the same commit, so the pull request
+    # from dev to main does not repeat it (macOS runners are scarce).
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name != github.repository
+      || github.head_ref != 'dev'
     strategy:
       fail-fast: false
       matrix:

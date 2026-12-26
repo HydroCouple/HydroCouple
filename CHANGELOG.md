@@ -1,143 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### Fixed
-
-- `IMultiInput::canConsume(provider, message)` compiles. The role-qualified
-  overload no longer defaults its role, which made the two-argument call
-  through an `IMultiInput` ambiguous. Pass the role explicitly (`nullptr` for
-  none); overrides are unaffected.
-- Python: a wrapper class can no longer be created from Python (by calling
-  it or its `__new__`). One made that way held a null pointer and ended the
-  interpreter on first use. `None` is refused with an exception wherever C++
-  needs an object (`add_model_component`, `remove_model_component`,
-  `remove_consumer`, `remove_provider`, `is_required_provider`,
-  `is_required_model_component`, an entry of `update()`'s outputs).
-- Python: every interface method the bindings call is declared `except +`,
-  so a C++ exception becomes a Python one instead of ending the interpreter
-  (290 declarations were unmarked). `tests/test_exception_translation.py`
-  keeps new declarations marked.
-- Python: wiring no longer leaves C++ holding a pointer to a destroyed
-  object. Every connection made through a wrapper (`add_consumer`,
-  `set_provider`, `add_provider`, `add_adapted_output`,
-  `add_model_component`, the `workflow` setter) keeps both ends alive until
-  the matching `remove_*` call; an adapted output keeps the output it was
-  created over. Connected objects that are no longer referred to are freed
-  by the garbage collector, which removes the connection before either end
-  is destroyed (the teardown order of `hc_conventions`). Accessors such as
-  `consumers`, `providers` and `model_components` return the wrappers that
-  were wired.
-- Python: arrays over C++ memory (`times`, `interface_elevations`, the
-  mesh-view and grid arrays) keep the wrapper they were read from alive and
-  can no longer be made writable.
-- Python: a C++ write into a `torch` tensor (`get_values_into`, `vjp`,
-  `jvp` results) advances the tensor's autograd version, so a graph that
-  saved the tensor earlier raises instead of returning a wrong gradient.
-- `CITATION.cff` validates: the co-author's family and given names were
-  swapped, `orcid` was misspelled and `doi` held a URL.
-
-- Python: `hydrocouple.loader.load()` makes the ABI check that
-  `hydrocouplecomponentabi.h` describes and the README promised. It reads a
-  library's stamp first and refuses one that differs from the extension's
-  (`ComponentAbiError`, an `OSError`) before calling anything that returns a
-  C++ object; it never falls back to the legacy factory after a mismatch.
-  Libraries declared with `HYDROCOUPLE_DECLARE_COMPONENT` now load (they
-  could not: the loader knew only `CreateComponentInfo`), including
-  workflow libraries, which give a workflow.
-- Python: a loaded component is destroyed with its wrapper, before its
-  library is closed. It was never destroyed. The info is told its library
-  (`setLibraryFilePath`).
-- Python: the loader no longer depends on `dlfcn.h`, which stopped the
-  extension compiling on Windows. Library loading is in
-  `_hydrocouple/src/dynamic_library.cpp`, with a `LoadLibraryExW` path
-  for Windows. The extension now builds and passes its suite there.
-
-- `hydrocouplespatialwkb.h` no longer declares anything in the global
-  namespace. Its `Point` collided with the `::Point` of macOS's own headers
-  (any file including CoreFoundation and this header failed to compile); so
-  could `PointZ`, `LinearRing`, `WKBPoint` and the rest with an application's
-  names. Everything is now in `HydroCouple::Spatial::WKB`.
-- The WKB structures no longer claim to be the byte layout. A WKB stream is
-  packed (a point is 21 bytes, coordinates at offset 5); the structures are
-  aligned by the compiler and hold sequences as pointers, so laying one over
-  stream bytes read garbage. They are documented as what they are, the
-  decoded form, and the claim of C compatibility (`enum class` is not C) is
-  gone from the header and the README.
-
-- The Python sdist and wheels carry the licence text, and a wheel no longer
-  carries the C++ that Cython generated or the binding sources (2.4 MB
-  unpacked instead of 13.3 MB).
-- CI runs for `main`: the workflows named a `master` branch the repository
-  does not have, so pushes and pull requests to `main` ran nothing. Pull
-  requests to `dev` run it too.
-- The CMake package is marked architecture independent, so a 32-bit target
-  (wasm32, armv7) accepts headers installed from x64.
-- The NuGet package's description, authors, licence, project and repository
-  links are set; five variables were misspelled and ignored.
-- The vcpkg port installs its `usage` file, and the README says how to use
-  the port (an overlay; it is in no registry).
-
-### Changed
-
-- Python: `IProxyModelComponent.connect_remote()` and `disconnect_remote()`
-  are `connect_to_peer()` and `disconnect_from_peer()`, the names the header
-  has used since beta.1 (`connectToPeer`, `disconnectFromPeer`).
-- Python: `IMultiInput.can_consume(provider, provider_role_identifier=None)`
-  mirrors the role-aware C++ overload; the C++ wrapper answers it.
-
-- `release_wheels.yml` checks that a release tag names the version
-  CMakeLists.txt declares before publishing, and creates the GitHub release:
-  a pre-release suffix (`v2.0.0-beta.1`) publishes the PEP 440 pre-release
-  (`2.0.0b1`) and a GitHub pre-release, a bare version a full release.
-  Re-running a partly uploaded release publishes only the missing files.
-- `tools/register_pypi_placeholders.py` also claims `hydrocouplesdk` and
-  `fvqual`, and its closing steps name each project's repository and the move
-  into the HydroCouple organization.
-- Python: `load()` warns (`ComponentAbiWarning`) for a library with no ABI
-  stamp, and takes `require_stamp=True` to refuse it and
-  `allow_abi_mismatch=True` to load a differing stamp with a warning. The
-  default `symbol_name` is now `None` (the standard entry points, then
-  `CreateComponentInfo`); a name still selects a legacy factory. New:
-  `hydrocouple.loader.host_abi_stamp()`, `ComponentAbiError`,
-  `ComponentAbiWarning`, and `abi_stamp` / `is_stamped` on the returned
-  library.
-- `hydrocouplespatialwkb.h` (breaking, for a header nothing in the
-  HydroCouple repositories included):
-  - every name moves from the global namespace to
-    `HydroCouple::Spatial::WKB`;
-  - each geometry structure gains a `WKBGeometryType wkbType` field after
-    `byteOrder`, and each `WKBGeometry` union a `WKBHeader header` member, so
-    the element type of a collection can be read (the unions had no
-    discriminator). The per-structure constant `wkbType` is now `typeCode`,
-    of type `WKBGeometryType`;
-  - `WKBGeometryType::wkbTinZM` is `wkbTINZM`; `byte_order` in the four
-    geometry-collection structures is `byteOrder`; the union members
-    `Polyhedralsurfacez`, `-m` and `-zm` start with a lower-case `p`.
-- `hydrocouplehelpers.h` gains byte-order-aware readers and writers for a
-  WKB byte stream (`wkbReadHeader`, `wkbReadUInt32`, `wkbReadDouble`,
-  `wkbReadPoints` and the matching `wkbWrite…`), which refuse truncated
-  input and counts larger than the stream, and the type-code helpers
-  `wkbBaseType`, `wkbHasZ`, `wkbHasM`, `wkbCoordinateDimension`,
-  `wkbIsValidType` and `wkbNativeByteOrder`. It now includes
-  `hydrocouplespatialwkb.h`. Tested against streams written by GEOS.
-- Wheels are built for CPython 3.14 and 3.15 as well (cibuildwheel 4.4.0).
-- NuGet packages are pushed for a version tag only. Every push to `dev` used
-  to push them, so the feed's copy of a version was the first commit built.
-- `tools/check_release.py` guards both release workflows: the tag must name
-  the declared version, its commit must be on `main` or `dev`, and no file
-  may differ from one PyPI already holds under that name.
-- CI runs the Python suite on Linux, macOS and Windows, on Python 3.10, 3.13
-  and 3.15, and once with PyTorch and JAX, whose tests were always skipped.
-  The release workflow installs and tests the sdist.
-- Releases are archived on Zenodo with a DOI: `.zenodo.json` describes the
-  record. `CITATION.cff` now names the software, and the 2018 article is its
-  preferred citation; it used to give the article's title and DOI as the
-  software's own.
-- `find_package(HydroCouple)` sets `HydroCouple_FULL_VERSION`
-  (`2.0.0-beta.1`); `HydroCouple_VERSION` stays numeric.
-
-## 2.0.0-beta.1 — 2026-11-13
+## 2.0.0-beta.1 — 2026-12-25
 
 First beta of the 2.0 interface, and the release that fixes ABI 5. It settles
 the contract gaps a release-readiness review found — the places where two
@@ -284,6 +147,141 @@ Turtle and JSON-LD are the same graph). The headers remain normative.
   wheel with the full suite, and publishes the wheels and an sdist to PyPI by
   trusted publishing. The sdist now carries the interface headers and the
   version, so it builds a wheel without the repository around it.
+
+### Fixed in the final release review
+
+- `IMultiInput::canConsume(provider, message)` compiles. The role-qualified
+  overload no longer defaults its role, which made the two-argument call
+  through an `IMultiInput` ambiguous. Pass the role explicitly (`nullptr` for
+  none); overrides are unaffected.
+- Python: a wrapper class can no longer be created from Python (by calling
+  it or its `__new__`). One made that way held a null pointer and ended the
+  interpreter on first use. `None` is refused with an exception wherever C++
+  needs an object (`add_model_component`, `remove_model_component`,
+  `remove_consumer`, `remove_provider`, `is_required_provider`,
+  `is_required_model_component`, an entry of `update()`'s outputs).
+- Python: every interface method the bindings call is declared `except +`,
+  so a C++ exception becomes a Python one instead of ending the interpreter
+  (290 declarations were unmarked). `tests/test_exception_translation.py`
+  keeps new declarations marked.
+- Python: wiring no longer leaves C++ holding a pointer to a destroyed
+  object. Every connection made through a wrapper (`add_consumer`,
+  `set_provider`, `add_provider`, `add_adapted_output`,
+  `add_model_component`, the `workflow` setter) keeps both ends alive until
+  the matching `remove_*` call; an adapted output keeps the output it was
+  created over. Connected objects that are no longer referred to are freed
+  by the garbage collector, which removes the connection before either end
+  is destroyed (the teardown order of `hc_conventions`). Accessors such as
+  `consumers`, `providers` and `model_components` return the wrappers that
+  were wired.
+- Python: arrays over C++ memory (`times`, `interface_elevations`, the
+  mesh-view and grid arrays) keep the wrapper they were read from alive and
+  can no longer be made writable.
+- Python: a C++ write into a `torch` tensor (`get_values_into`, `vjp`,
+  `jvp` results) advances the tensor's autograd version, so a graph that
+  saved the tensor earlier raises instead of returning a wrong gradient.
+- `CITATION.cff` validates: the co-author's family and given names were
+  swapped, `orcid` was misspelled and `doi` held a URL.
+
+- Python: `hydrocouple.loader.load()` makes the ABI check that
+  `hydrocouplecomponentabi.h` describes and the README promised. It reads a
+  library's stamp first and refuses one that differs from the extension's
+  (`ComponentAbiError`, an `OSError`) before calling anything that returns a
+  C++ object; it never falls back to the legacy factory after a mismatch.
+  Libraries declared with `HYDROCOUPLE_DECLARE_COMPONENT` now load (they
+  could not: the loader knew only `CreateComponentInfo`), including
+  workflow libraries, which give a workflow.
+- Python: a loaded component is destroyed with its wrapper, before its
+  library is closed. It was never destroyed. The info is told its library
+  (`setLibraryFilePath`).
+- Python: the loader no longer depends on `dlfcn.h`, which stopped the
+  extension compiling on Windows. Library loading is in
+  `_hydrocouple/src/dynamic_library.cpp`, with a `LoadLibraryExW` path
+  for Windows. The extension now builds and passes its suite there.
+
+- `hydrocouplespatialwkb.h` no longer declares anything in the global
+  namespace. Its `Point` collided with the `::Point` of macOS's own headers
+  (any file including CoreFoundation and this header failed to compile); so
+  could `PointZ`, `LinearRing`, `WKBPoint` and the rest with an application's
+  names. Everything is now in `HydroCouple::Spatial::WKB`.
+- The WKB structures no longer claim to be the byte layout. A WKB stream is
+  packed (a point is 21 bytes, coordinates at offset 5); the structures are
+  aligned by the compiler and hold sequences as pointers, so laying one over
+  stream bytes read garbage. They are documented as what they are, the
+  decoded form, and the claim of C compatibility (`enum class` is not C) is
+  gone from the header and the README.
+
+- The Python sdist and wheels carry the licence text, and a wheel no longer
+  carries the C++ that Cython generated or the binding sources (2.4 MB
+  unpacked instead of 13.3 MB).
+- CI runs for `main`: the workflows named a `master` branch the repository
+  does not have, so pushes and pull requests to `main` ran nothing. Pull
+  requests to `dev` run it too.
+- The CMake package is marked architecture independent, so a 32-bit target
+  (wasm32, armv7) accepts headers installed from x64.
+- The NuGet package's description, authors, licence, project and repository
+  links are set; five variables were misspelled and ignored.
+- The vcpkg port installs its `usage` file, and the README says how to use
+  the port (an overlay; it is in no registry).
+
+### Changed in the final release review
+
+- Python: `IProxyModelComponent.connect_remote()` and `disconnect_remote()`
+  are `connect_to_peer()` and `disconnect_from_peer()`, the names the header
+  has used since beta.1 (`connectToPeer`, `disconnectFromPeer`).
+- Python: `IMultiInput.can_consume(provider, provider_role_identifier=None)`
+  mirrors the role-aware C++ overload; the C++ wrapper answers it.
+
+- `release_wheels.yml` checks that a release tag names the version
+  CMakeLists.txt declares before publishing, and creates the GitHub release:
+  a pre-release suffix (`v2.0.0-beta.1`) publishes the PEP 440 pre-release
+  (`2.0.0b1`) and a GitHub pre-release, a bare version a full release.
+  Re-running a partly uploaded release publishes only the missing files.
+- `tools/register_pypi_placeholders.py` also claims `hydrocouplesdk` and
+  `fvqual`, and its closing steps name each project's repository and the move
+  into the HydroCouple organization.
+- Python: `load()` warns (`ComponentAbiWarning`) for a library with no ABI
+  stamp, and takes `require_stamp=True` to refuse it and
+  `allow_abi_mismatch=True` to load a differing stamp with a warning. The
+  default `symbol_name` is now `None` (the standard entry points, then
+  `CreateComponentInfo`); a name still selects a legacy factory. New:
+  `hydrocouple.loader.host_abi_stamp()`, `ComponentAbiError`,
+  `ComponentAbiWarning`, and `abi_stamp` / `is_stamped` on the returned
+  library.
+- `hydrocouplespatialwkb.h` (breaking, for a header nothing in the
+  HydroCouple repositories included):
+  - every name moves from the global namespace to
+    `HydroCouple::Spatial::WKB`;
+  - each geometry structure gains a `WKBGeometryType wkbType` field after
+    `byteOrder`, and each `WKBGeometry` union a `WKBHeader header` member, so
+    the element type of a collection can be read (the unions had no
+    discriminator). The per-structure constant `wkbType` is now `typeCode`,
+    of type `WKBGeometryType`;
+  - `WKBGeometryType::wkbTinZM` is `wkbTINZM`; `byte_order` in the four
+    geometry-collection structures is `byteOrder`; the union members
+    `Polyhedralsurfacez`, `-m` and `-zm` start with a lower-case `p`.
+- `hydrocouplehelpers.h` gains byte-order-aware readers and writers for a
+  WKB byte stream (`wkbReadHeader`, `wkbReadUInt32`, `wkbReadDouble`,
+  `wkbReadPoints` and the matching `wkbWrite…`), which refuse truncated
+  input and counts larger than the stream, and the type-code helpers
+  `wkbBaseType`, `wkbHasZ`, `wkbHasM`, `wkbCoordinateDimension`,
+  `wkbIsValidType` and `wkbNativeByteOrder`. It now includes
+  `hydrocouplespatialwkb.h`. Tested against streams written by GEOS.
+- Wheels are built for CPython 3.14 and 3.15 as well (cibuildwheel 4.4.0).
+- NuGet packages are pushed for a version tag only. Every push to `dev` used
+  to push them, so the feed's copy of a version was the first commit built.
+- `tools/check_release.py` guards both release workflows: the tag must name
+  the declared version, its commit must be on `main` or `dev`, and no file
+  may differ from one PyPI already holds under that name.
+- CI runs the Python suite on Linux, macOS and Windows, on Python 3.10, 3.13
+  and 3.15, and once with PyTorch and JAX, whose tests were always skipped.
+  The release workflow installs and tests the sdist.
+- Releases are archived on Zenodo with a DOI: `.zenodo.json` describes the
+  record. `CITATION.cff` now names the software, and the 2018 article is its
+  preferred citation; it used to give the article's title and DOI as the
+  software's own.
+- `find_package(HydroCouple)` sets `HydroCouple_FULL_VERSION`
+  (`2.0.0-beta.1`); `HydroCouple_VERSION` stays numeric.
 
 ## 2.0.0-alpha.2 — 2026-10-02
 

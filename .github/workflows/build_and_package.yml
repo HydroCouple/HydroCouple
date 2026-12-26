@@ -26,6 +26,12 @@ env:
 jobs:
   build_and_package:
     name: Build, Package, and Deploy
+    # A push to dev already runs this for the same commit, so the pull request
+    # from dev to main does not repeat it (macOS runners are scarce).
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name != github.repository
+      || github.head_ref != 'dev'
     strategy:
       fail-fast: false
       matrix:
