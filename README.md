@@ -412,9 +412,11 @@ https://doi.org/10.1016/j.envsoft.2018.07.015
 }
 ```
 
-Please also name the version you used. Each GitHub release made after 2.0.0-alpha.1
-is archived on [Zenodo](https://zenodo.org/) with a DOI of its own; cite that DOI once
-the release has one.
+Please also cite the version of the software you used. Releases from 2.0.0-beta.1 on
+are archived on Zenodo, each with a DOI of its own:
+
+- 2.0.0-beta.1: [10.5281/zenodo.25661618](https://doi.org/10.5281/zenodo.25661618)
+- all versions (resolves to the latest): [10.5281/zenodo.25661617](https://doi.org/10.5281/zenodo.25661617)
 
 ORCID: [0000-0002-9859-2264](https://orcid.org/0000-0002-9859-2264)
 

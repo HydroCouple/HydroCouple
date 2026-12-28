@@ -1,11 +1,11 @@
-# SHA512 is of the tag's source archive, so it can only be filled in once the
-# tag is pushed: vcpkg prints the value when it refuses the 0. Until then the
-# port installs with --head.
+# SHA512 is of the tag's source archive, so a new version's can only be filled in
+# once its tag is pushed: set 0, and vcpkg prints the value when it refuses it.
+# Until then the new version installs with --head.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO HydroCouple/HydroCouple
     REF "v${VERSION}"
-    SHA512 0
+    SHA512 2ffc8d832fc1a195655f8ecc649fec694721b2ec7816672186cbb69903eb3536d402b9b1853fa0dd8cd90367a6a3b08bac355cee650f4518ef029cda75f2202e
     HEAD_REF dev
 )
 
