@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0-beta.1 — 2026-12-25
+## 2.0.0-beta.1 — 2026-12-26
 
 First beta of the 2.0 interface, and the release that fixes ABI 5. It settles
 the contract gaps a release-readiness review found — the places where two
