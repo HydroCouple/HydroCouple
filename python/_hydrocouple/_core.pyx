@@ -25,6 +25,7 @@ from libc.stdint cimport int32_t, int64_t, uint64_t, uintptr_t
 from cpython.ref cimport PyObject, Py_DECREF, Py_INCREF
 
 cimport _hydrocouple._core as cpp
+cimport _hydrocouple._bridge as pybridge
 cimport _hydrocouple._signal as bridge
 cimport _hydrocouple._dlpack as dl
 
@@ -1430,7 +1431,7 @@ cdef cpp.IInput* _input_pointer(object input) except? NULL:
         return NULL
     if isinstance(input, CppInputWrapper):
         return (<CppInputWrapper>input)._input
-    cdef cpp.IInput* bridged = cpp.asInput(cpp.bridgedItem(<PyObject*>input))
+    cdef cpp.IInput* bridged = cpp.asInput(pybridge.bridgedItem(<PyObject*>input))
     if bridged == NULL:
         raise TypeError(f"expected a C++ input wrapper or None, got "
                         f"{type(input).__name__}")
@@ -2426,9 +2427,14 @@ cdef CppModelComponentWrapper model_component(object component):
         raise TypeError(f"expected a model component, got "
                         f"{type(component).__name__}")
     wrapper = CppModelComponentWrapper.wrap(
-        cpp.make_py_component_bridge(<PyObject*>component))
+        pybridge.make_py_component_bridge(<PyObject*>component))
     wrapper._owned.reset(wrapper._ptr)
     return wrapper
+
+
+cdef object python_exception(CppModelComponentWrapper component):
+    cdef PyObject* raised = pybridge.python_exception_of(component._ptr)
+    return None if raised == NULL else <object>raised
 
 
 cdef object wrap_model_component_info(cpp.IModelComponentInfo* ptr):
@@ -2567,7 +2573,7 @@ cdef class CppWorkflowComponentWrapper(CppIdentityWrapper):
         if not isinstance(component, CppModelComponentWrapper):
             for found in self.model_components:
                 member = <CppModelComponentWrapper>found
-                if cpp.python_component_of(member._ptr) == <PyObject*>component:
+                if pybridge.python_component_of(member._ptr) == <PyObject*>component:
                     component = member
                     break
             else:
@@ -2618,8 +2624,8 @@ cdef cpp.IComponentDataItem* _hook_item_of(PyObject* item) noexcept with gil:
     return NULL
 
 
-cpp.wrapperHooks().wrapItem = _hook_wrap_item
-cpp.wrapperHooks().itemOf = _hook_item_of
+pybridge.wrapperHooks().wrapItem = _hook_wrap_item
+pybridge.wrapperHooks().itemOf = _hook_item_of
 
 
 cdef class PyComponentBridge:
@@ -2647,7 +2653,7 @@ cdef class PyComponentBridge:
     """
 
     def __cinit__(self, object py_component):
-        self._bridge = cpp.make_py_component_bridge(<PyObject*>py_component)
+        self._bridge = pybridge.make_py_component_bridge(<PyObject*>py_component)
 
     def __dealloc__(self):
         if self._bridge != NULL:
@@ -2656,21 +2662,22 @@ cdef class PyComponentBridge:
 
     cdef cpp.IModelComponent* ptr(self):
         """Return the underlying C++ IModelComponent pointer."""
-        return <cpp.IModelComponent*>self._bridge
+        return self._bridge
 
     def emit_property_changed(self, str property_name):
         """Emit a property-changed signal to all connected C++ slots."""
-        self._bridge.emitPropertyChanged(property_name.encode("utf-8"))
+        pybridge.emit_property_changed(
+            self._bridge, property_name.encode("utf-8"))
 
     @property
     def py_object(self):
         """The wrapped Python component object."""
-        return <object>self._bridge.pyObject()
+        return <object>pybridge.python_component_of(self._bridge)
 
     @property
     def exception(self):
         """What a lifecycle method last raised, or ``None``."""
-        cdef PyObject* raised = cpp.python_exception_of(self.ptr())
+        cdef PyObject* raised = pybridge.python_exception_of(self.ptr())
         return None if raised == NULL else <object>raised
 
 

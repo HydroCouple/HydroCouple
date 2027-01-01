@@ -550,31 +550,6 @@ cdef extern from "hydrocouple.h" namespace "HydroCouple":
         float percentProgress() except + nogil const
 
 
-# ---------------------------------------------------------------------------
-# PyModelComponentBridge — reverse bridge (Python -> C++)
-# ---------------------------------------------------------------------------
-cdef extern from "py_component_bridge.h" namespace "HydroCouple::Python":
-    cdef cppclass PyModelComponentBridge(IModelComponent):
-        PyModelComponentBridge(PyObject* obj)
-        PyObject* pyObject() const
-        void emitPropertyChanged(const string& propertyName)
-        void emitStatusChanged(
-            const shared_ptr[IComponentStatusChangeEventArgs]& args)
-
-    PyModelComponentBridge* make_py_component_bridge(PyObject* pyobj) except +
-    PyObject* python_component_of(IModelComponent* component)
-    PyObject* python_exception_of(IModelComponent* component)
-
-
-cdef extern from "py_bridge_support.h" namespace "HydroCouple::Python":
-    cdef cppclass WrapperHooks:
-        PyObject* (*wrapItem)(IComponentDataItem* item) except NULL
-        IComponentDataItem* (*itemOf)(PyObject* object) noexcept
-
-    WrapperHooks& wrapperHooks()
-    IComponentDataItem* bridgedItem(PyObject* object)
-
-
 cdef extern from "interface_casts.h" namespace "HydroCouple::Python":
     IModelComponentInfo* asModelComponentInfo(IComponentInfo* info)
     IWorkflowComponentInfo* asWorkflowComponentInfo(IComponentInfo* info)
@@ -654,7 +629,7 @@ cdef class CppWorkflowComponentWrapper(CppIdentityWrapper):
 
 
 cdef class PyComponentBridge:
-    cdef PyModelComponentBridge* _bridge
+    cdef IModelComponent* _bridge
 
     cdef IModelComponent* ptr(self)
 
@@ -670,6 +645,8 @@ cdef object wrap_model_component(IModelComponent* ptr)
 # A wrapper of any IModelComponent: a loaded component as it is, a component
 # written in Python behind a bridge that the returned wrapper owns.
 cdef CppModelComponentWrapper model_component(object component)
+# What a lifecycle method of a component written in Python last raised, or None.
+cdef object python_exception(CppModelComponentWrapper component)
 cdef object wrap_model_component_info(IModelComponentInfo* ptr)
 cdef object wrap_workflow(IWorkflowComponent* ptr)
 cdef void bind_data_item(CppComponentDataItemWrapper wrapper,

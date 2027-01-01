@@ -649,7 +649,7 @@ public:
 // Factory helper — callable from Cython
 // ============================================================================
 /// The bridge \p pyobj needs: one with a clock when it is a time model component.
-inline PyModelComponentBridge *make_py_component_bridge(PyObject *pyobj)
+inline IModelComponent *make_py_component_bridge(PyObject *pyobj)
 {
     const PyRef temporal(PyImport_ImportModule("hydrocouple.temporal"));
     const PyRef type(temporal ? PyObject_GetAttrString(temporal.get(), "ITimeModelComponent")
@@ -657,7 +657,9 @@ inline PyModelComponentBridge *make_py_component_bridge(PyObject *pyobj)
     const int timed = type ? PyObject_IsInstance(pyobj, type.get()) : -1;
     if (timed < 0)
         throwPythonError();
-    return timed ? new PyTimeModelComponentBridge(pyobj) : new PyModelComponentBridge(pyobj);
+    if (timed)
+        return new PyTimeModelComponentBridge(pyobj);
+    return new PyModelComponentBridge(pyobj);
 }
 
 /// The Python component behind a bridge (borrowed), or null for a C++ one.
@@ -665,6 +667,12 @@ inline PyObject *python_component_of(IModelComponent *component)
 {
     const auto *bridge = dynamic_cast<PyModelComponentBridge *>(component);
     return bridge ? bridge->pyObject() : nullptr;
+}
+
+/// Tells the slots of a bridged Python component that a property changed.
+inline void emit_property_changed(IModelComponent *component, const std::string &propertyName)
+{
+    dynamic_cast<PyModelComponentBridge &>(*component).emitPropertyChanged(propertyName);
 }
 
 /// What a lifecycle method of a bridged Python component last raised
