@@ -20,6 +20,7 @@ import shutil
 import numpy as np
 from Cython.Build import cythonize
 from setuptools import Extension, setup
+from setuptools.command.build_py import build_py as _build_py
 from setuptools.command.sdist import sdist as _sdist
 
 # ---------------------------------------------------------------------------
@@ -93,6 +94,22 @@ class sdist(_sdist):
         super().run()
 
 
+class build_py(_build_py):
+    """Put the interface headers beside the bridge's own in a wheel.
+
+    A package that compiles against the Cython declarations needs both; see
+    ``hydrocouple.get_include``. An editable install has the repository's.
+    """
+
+    def run(self):
+        super().run()
+        if self.editable_mode:
+            return
+        target = os.path.join(self.build_lib, "_hydrocouple", "include")
+        for header in glob.glob(os.path.join(HYDROCOUPLE_INCLUDE, "hydrocouple*.h")):
+            shutil.copy2(header, target)
+
+
 # ---------------------------------------------------------------------------
 # Compiler flags
 # ---------------------------------------------------------------------------
@@ -135,7 +152,7 @@ EXTENSIONS = [
 
 setup(
     version=_read_version(),
-    cmdclass={"sdist": sdist},
+    cmdclass={"sdist": sdist, "build_py": build_py},
     ext_modules=cythonize(
         EXTENSIONS,
         language_level=3,

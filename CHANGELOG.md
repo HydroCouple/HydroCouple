@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Python:** the wheel carries the bindings' Cython declarations and the C++
+  headers they name, so another package can share the wrapper classes
+  (`from _hydrocouple._core cimport CppModelComponentWrapper`).
+  `hydrocouple.get_include()` is the folder of the headers. HydroCoupleSDK's
+  Python bindings need this. The interface and its ABI are unchanged.
+
 ## 2.0.0-beta.1 — 2026-12-26
 
 First beta of the 2.0 interface, and the release that fixes ABI 5. It settles

@@ -11,6 +11,8 @@ wrappers, and :mod:`hydrocouple.distributed` for the distributed-execution
 contracts.
 """
 
+from pathlib import Path
+
 from hydrocouple.core import (
     # Enums
     ArgumentInputType,
@@ -70,6 +72,21 @@ from hydrocouple.core import (
     IWorkflowComponentStatusChangeEventArgs,
 )
 
+
+def get_include() -> str:
+    """The folder of the C++ headers of the bindings.
+
+    For a package with Cython modules of its own that share the wrapper
+    classes of this one (``from _hydrocouple._core cimport
+    CppModelComponentWrapper``). Compile them as C++20 with this folder and
+    ``numpy.get_include()``, against the exact release of ``hydrocouple`` they
+    will run with: compiled classes are shared only within one release.
+    """
+    import _hydrocouple
+
+    return str(Path(_hydrocouple.__file__).parent / "include")
+
+
 # PEP 440 form of the C++ release designation 2.0.0-beta.1
 __version__ = "2.0.0b1"
 
@@ -126,4 +143,5 @@ __all__ = [
     "LengthType",
     "MemorySpace",
     "WorkflowStatus",
+    "get_include",
 ]
