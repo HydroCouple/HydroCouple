@@ -12,8 +12,21 @@ import weakref
 import numpy as np
 import pytest
 
-from hydrocouple.core import ArgumentInputType, ArgumentRole, ComponentStatus, ErrorEntry
-from python_component import START, Described, Multiplier, Source
+from hydrocouple.core import (
+    ArgumentInputType,
+    ArgumentRole,
+    ComponentStatus,
+    DimensionRole,
+    ErrorEntry,
+    FundamentalUnitDimension,
+    IQuality,
+    IQuantity,
+    IUnit,
+    IUnitDimensions,
+    LengthType,
+    ValueKind,
+)
+from python_component import START, Described, Elements, Multiplier, Source
 
 from _hydrocouple import _temporal
 from _hydrocouple._testing import BindingFixture
@@ -76,6 +89,98 @@ class TestConfiguration:
         wrapper.reference_directory = "/data/río"
         assert component.reference_directory == "/data/río"
         assert wrapper.reference_directory == "/data/río"
+
+
+class Velocity(Described, IQuantity, IUnit, IUnitDimensions):
+    """Feet per second: the quantity, its unit and the unit's dimensions."""
+
+    value_kind = ValueKind.Intensive
+    standard_name = "sea_water_speed"
+    concept_uri = ""
+    missing_value = float("nan")
+    default_value = 0.5
+    min_value, max_value = 0.0, 30.0
+    unit = dimensions = property(lambda self: self)
+    conversion_factor_to_si, offset_to_si = 0.3048, 0.0
+    symbol, ucum_code = "ft s-1", "[ft_i]/s"
+
+    def power(self, dimension):
+        assert isinstance(dimension, FundamentalUnitDimension)
+        return {FundamentalUnitDimension.Length: 1, FundamentalUnitDimension.Time: -1}.get(dimension, 0)
+
+
+class Cover(Described, IQuality):
+    value_kind = ValueKind.Unknown
+    standard_name = concept_uri = ""
+    missing_value, default_value = -1, 0
+    categories = ["bare", "forêt"]
+    is_ordered = True
+
+
+def facts(definition, *names):
+    return {name: getattr(definition, name) for name in names}
+
+
+VALUE = ("caption", "description", "value_kind", "standard_name", "concept_uri", "default_value")
+UNIT = ("caption", "conversion_factor_to_si", "offset_to_si", "symbol", "ucum_code")
+
+
+class TestDescriptions:
+    """Dimensions and value definitions reach C++ as copies."""
+
+    def test_dimensions(self, native):
+        component = Multiplier()
+        outflow = bridged(native, component).outputs[0]
+        (axis,) = outflow.dimensions
+        assert (axis.id, axis.length_type, axis.role) == (
+            "element", LengthType.Static, DimensionRole.Entity)
+        component.product.dimensions = [Elements("row"), Elements("column", "Column")]
+        assert [axis.id for axis in outflow.dimensions] == ["row", "column"]
+        assert outflow.dimensions[1].caption == "Column"
+        assert axis.id == "element"  # what C++ still holds stays valid
+
+    def test_a_quantity(self, native):
+        component = Multiplier()
+        outflow = bridged(native, component).outputs[0]
+        assert outflow.value_definition is None
+        speed = component.product.value_definition = Velocity("speed", "Speed", "Of the water")
+        seen = outflow.value_definition
+        assert facts(seen, *VALUE, "min_value", "max_value") == facts(speed, *VALUE, "min_value", "max_value")
+        assert np.isnan(seen.missing_value)
+        assert facts(seen.unit, *UNIT) == facts(speed, *UNIT)
+        powers = {dimension: seen.unit.dimensions.power(dimension) for dimension in FundamentalUnitDimension}
+        assert {d: p for d, p in powers.items() if p} == {
+            FundamentalUnitDimension.Length: 1, FundamentalUnitDimension.Time: -1}
+        speed.symbol = "m s-1"
+        assert outflow.value_definition.unit.symbol == "m s-1"
+        assert seen.unit.symbol == "ft s-1"
+
+    def test_a_quantity_passed_on_from_cpp(self, native):
+        component = Multiplier()
+        outflow = bridged(native, component).outputs[0]
+        discharge = native.component.outputs[0].value_definition
+        component.product.value_definition = discharge
+        seen = outflow.value_definition
+        assert facts(seen, *VALUE, "missing_value") == facts(discharge, *VALUE, "missing_value")
+        assert facts(seen.unit, *UNIT) == facts(discharge.unit, *UNIT)
+
+    def test_a_quality(self, native):
+        component = Multiplier()
+        outflow = bridged(native, component).outputs[0]
+        cover = component.product.value_definition = Cover("cover", "Land cover")
+        seen = outflow.value_definition
+        assert facts(seen, *VALUE, "missing_value", "categories", "is_ordered") == facts(
+            cover, *VALUE, "missing_value", "categories", "is_ordered")
+
+    def test_one_that_cannot_be_read_says_why(self, native):
+        component = Multiplier()
+        outflow = bridged(native, component).outputs[0]
+        component.product.value_definition = "feet"
+        with pytest.raises(RuntimeError, match="AttributeError: 'str' object has no attribute"):
+            outflow.value_definition
+        component.product.dimensions = None
+        with pytest.raises(RuntimeError, match="TypeError: 'NoneType' object is not iterable"):
+            outflow.dimensions
 
 
 class TestConnections:

@@ -9,9 +9,12 @@ from hydrocouple.core import (
     ArgumentRole,
     ComponentStatus,
     DataKind,
+    DimensionRole,
     IArgument,
+    IDimension,
     IInput,
     IOutput,
+    LengthType,
 )
 from hydrocouple.temporal import ITimeModelComponent, ITimeSpan
 
@@ -42,6 +45,13 @@ class Described:
         pass
 
 
+class Elements(Described, IDimension):
+    """The one axis of the items."""
+
+    length_type = LengthType.Static
+    role = DimensionRole.Entity
+
+
 class Item(Described):
     """A one-dimensional Float64 item over an array."""
 
@@ -49,12 +59,13 @@ class Item(Described):
         super().__init__(identifier)
         self.values = np.asarray(values, dtype=np.float64)
         self.component = component
+        self.dimensions = [Elements("element")]
+        self.value_definition = None
 
+    dimensions = value_definition = None
     model_component = property(lambda self: self.component)
-    dimensions = property(lambda self: [])
     shape = property(lambda self: self.values.shape)
     data_kind = property(lambda self: DataKind.Float64)
-    value_definition = property(lambda self: None)
 
     def get_values_into(self, destination, start, count):
         if start[0] + count[0] > self.values.size:

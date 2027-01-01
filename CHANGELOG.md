@@ -9,10 +9,10 @@
   Python bindings need this. The interface and its ABI are unchanged.
 - **Python:** a component written in Python can take its full part in a
   compiled composition. Its bridge now passes on its arguments, inputs and
-  outputs, and its clock when it is an `ITimeModelComponent`; before, C++ saw
-  none of them. `add_model_component()` takes such a component as it is. Not
-  passed on yet: inputs with several providers, which are refused, and value
-  definitions and dimensions written in Python, so C++ sees no units.
+  outputs with their dimensions and units, and its clock when it is an
+  `ITimeModelComponent`; before, C++ saw none of them. `add_model_component()`
+  takes such a component as it is. Not passed on yet: inputs with several
+  providers, which are refused.
 - **Python:** a bridged component whose lifecycle method raises is now
   `Failed` to C++, with the exception's text as a `Fatal` entry in
   `errors()`, and `PyComponentBridge.exception` is the exception. It was

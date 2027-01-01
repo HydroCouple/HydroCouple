@@ -2635,8 +2635,8 @@ cdef class PyComponentBridge:
     every virtual call back into the wrapped Python object, including the
     v2 ``capabilities()`` and ``errors()`` contracts. Its arguments, inputs,
     outputs and results are bridged too, so C++ can configure it, connect it
-    and exchange values with it. Value definitions and dimensions written in
-    Python are not: C++ sees none, and so no units.
+    and exchange values with it. C++ gets copies of their dimensions and value
+    definitions, made when it asks for them.
 
     A lifecycle method that raises makes the component ``Failed`` to C++,
     with the exception's text in ``errors()``; :attr:`exception` is the

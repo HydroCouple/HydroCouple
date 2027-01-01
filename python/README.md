@@ -175,8 +175,7 @@ to those of compiled components. Three things to know:
   `set_provider()`.
 - A lifecycle method that raises makes the component `Failed`, with the
   exception's text in `errors()`.
-- Inputs with several providers (`IMultiInput`) are refused. Value definitions
-  and dimensions written in Python do not reach C++, so it sees no units.
+- Inputs with several providers (`IMultiInput`) are refused.
 
 ## Helpers
 
