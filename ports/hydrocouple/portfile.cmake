@@ -5,7 +5,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO HydroCouple/HydroCouple
     REF "v${VERSION}"
-    SHA512 2ffc8d832fc1a195655f8ecc649fec694721b2ec7816672186cbb69903eb3536d402b9b1853fa0dd8cd90367a6a3b08bac355cee650f4518ef029cda75f2202e
+    SHA512 0
     HEAD_REF dev
 )
 

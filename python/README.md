@@ -165,6 +165,18 @@ bridge = PyComponentBridge(MyModel())
 # (including capabilities() and the errors() diagnostic queue) to Python.
 ```
 
+A compiled workflow takes the component directly:
+`workflow.add_model_component(MyModel())`. Its entry in
+`workflow.model_components` is then a wrapper whose inputs and outputs connect
+to those of compiled components. Three things to know:
+
+- C++ connects the items. An output's `add_consumer()` is not called, and its
+  `consumers` need not list C++ inputs; an input is told its provider through
+  `set_provider()`.
+- A lifecycle method that raises makes the component `Failed`, with the
+  exception's text in `errors()`.
+- Inputs with several providers (`IMultiInput`) are refused.
+
 ## Helpers
 
 `hydrocouple.helpers` mirrors the C++ `hydrocouplehelpers.h` — the single

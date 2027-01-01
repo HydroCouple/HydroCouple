@@ -20,7 +20,7 @@
         "@value": "The concepts of the HydroCouple component interface standard — its interfaces, enumerations, accessors and lifecycle state machines — generated from the C++ headers, which remain the normative definition.",
         "@language": "en"
       },
-      "owl:versionInfo": "2.0.0-beta.1 (interface ABI 5)",
+      "owl:versionInfo": "2.0.0-beta.2 (interface ABI 5)",
       "dcterms:license": {
         "@id": "https://opensource.org/licenses/MIT"
       },

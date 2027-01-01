@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.0.0-beta.2 — 2027-01-01
+
+A release of the Python bindings. The C++ interface and its ABI (5) are those
+of 2.0.0-beta.1, so libraries built for that release need no rebuild.
+
+- **Python:** the wheel carries the bindings' Cython declarations and the C++
+  headers they name, so another package can share the wrapper classes
+  (`from _hydrocouple._core cimport CppModelComponentWrapper`).
+  `hydrocouple.get_include()` is the folder of the headers. HydroCoupleSDK's
+  Python bindings need this. The interface and its ABI are unchanged.
+- **Python:** a component written in Python can take its full part in a
+  compiled composition. Its bridge now passes on its arguments, inputs and
+  outputs with their dimensions and units, and its clock when it is an
+  `ITimeModelComponent`; before, C++ saw none of them. `add_model_component()`
+  takes such a component as it is. Not passed on yet: inputs with several
+  providers, which are refused.
+- **Python:** a bridged component whose lifecycle method raises is now
+  `Failed` to C++, with the exception's text as a `Fatal` entry in
+  `errors()`, and `PyComponentBridge.exception` is the exception. It was
+  printed and the run went on. A failing data item gives its exception's text
+  as the message instead of "bridge error".
+- **Python:** setting the reference directory from C++ reaches the
+  component's `reference_directory`.
+
 ## 2.0.0-beta.1 — 2026-12-26
 
 First beta of the 2.0 interface, and the release that fixes ABI 5. It settles

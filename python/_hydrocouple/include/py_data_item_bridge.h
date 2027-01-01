@@ -16,6 +16,8 @@
 
 #include <Python.h>
 #include "hydrocouple.h"
+#include "py_bridge_support.h"
+#include "py_metadata_bridge.h"
 
 #include <algorithm>
 #include <memory>
@@ -42,6 +44,8 @@ class PyComponentDataItemBridge
     mutable std::string m_cachedId;
     mutable std::string m_cachedCaption;
     mutable std::string m_cachedDescription;
+    mutable Copies<IDimension> m_dimensions;
+    mutable Copies<IValueDefinition> m_valueDefinitions;
 
     std::string pystr(const char *attr) const
     {
@@ -149,6 +153,11 @@ class PyComponentDataItemBridge
                         msg = "";
                     }
                 }
+                else if (!ret)
+                {
+                    // Taken now: the calls below would clear it.
+                    msg = takeExceptionText();
+                }
                 Py_XDECREF(ret);
                 Py_DECREF(pyStart);
                 Py_DECREF(pyCount);
@@ -168,10 +177,8 @@ class PyComponentDataItemBridge
 
         if (PyErr_Occurred())
         {
-            PyErr_Print();
+            msg = takeExceptionText();
             ok = false;
-            if (msg.empty())
-                msg = "python exception in data-plane call";
         }
         PyGILState_Release(gs);
         if (message)
@@ -185,11 +192,14 @@ public:
         : m_pyobj(obj), m_owner(owner)
     {
         Py_INCREF(m_pyobj);
+        itemBridges()[m_pyobj] = this;
     }
 
     ~PyComponentDataItemBridge() override
     {
         PyGILState_STATE gs = PyGILState_Ensure();
+        if (bridgedItem(m_pyobj) == this)
+            itemBridges().erase(m_pyobj);
         Py_DECREF(m_pyobj);
         PyGILState_Release(gs);
     }
@@ -317,9 +327,16 @@ public:
 
     [[nodiscard]] std::vector<IDimension *> dimensions() const override
     {
-        // Python-side IDimension objects are not bridged; shape() carries
-        // the extents.
-        return {};
+        const GilGuard gil;
+        const PyRef dimensions(PyObject_GetAttrString(m_pyobj, "dimensions"));
+        const PyRef list(dimensions ? PySequence_List(dimensions.get()) : nullptr);
+        if (!list)
+            throwPythonError();
+        std::vector<IDimension *> result;
+        for (Py_ssize_t i = 0; i < PyList_GET_SIZE(list.get()); ++i)
+            result.push_back(m_dimensions.of<DimensionCopy>(
+                PyList_GET_ITEM(list.get(), i), std::to_string(i) + ':'));
+        return result;
     }
 
     [[nodiscard]] std::vector<int64_t> shape() const override
@@ -367,8 +384,15 @@ public:
 
     [[nodiscard]] IValueDefinition *valueDefinition() const override
     {
-        // Python-side value definitions are not bridged.
-        return nullptr;
+        const GilGuard gil;
+        const PyRef definition(PyObject_GetAttrString(m_pyobj, "value_definition"));
+        if (!definition)
+            throwPythonError();
+        if (definition.get() == Py_None)
+            return nullptr;
+        if (PyObject_HasAttrString(definition.get(), "categories"))
+            return m_valueDefinitions.of<QualityCopy>(definition.get());
+        return m_valueDefinitions.of<QuantityCopy>(definition.get());
     }
 
     [[nodiscard]] bool getValuesInto(const BufferDescriptor &destination,

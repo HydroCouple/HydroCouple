@@ -9,6 +9,11 @@
  *
  * The Python object must implement the hydrocouple.core.IModelComponent ABC.
  *
+ * Errors: a lifecycle method that raises leaves the component Failed, as far
+ * as C++ sees it, with the exception's text as a Fatal entry in errors() --
+ * the channel the standard gives a component for its failures. The exception
+ * itself is kept for a Python host (exception()).
+ *
  * Signal support: the bridge maintains its own ISlot storage for both
  * ISignal<string> (property-changed) and
  * ISignal<shared_ptr<IComponentStatusChangeEventArgs>&> (status-changed).
@@ -18,7 +23,10 @@
 
 #include <Python.h>
 #include "hydrocouple.h"
+#include "hydrocoupletemporal.h"
+#include "py_bridge_support.h"
 #include "py_data_item_bridge.h"
+#include "py_exchange_bridge.h"
 
 #include <algorithm>
 #include <memory>
@@ -52,10 +60,15 @@ class PyModelComponentBridge
     mutable std::string m_cachedDescription;
     mutable std::string m_cachedRefDir;
 
-    // Bridges for the Python component's result data items, keyed by the
-    // wrapped Python object so repeated results() calls return stable
-    // IComponentDataItem pointers.
-    mutable std::vector<std::unique_ptr<PyComponentDataItemBridge>> m_resultBridges;
+    // Bridges for the Python component's data items, keyed by the wrapped
+    // Python object so repeated calls return stable pointers.
+    mutable std::vector<std::unique_ptr<PyComponentDataItemBridge>> m_itemBridges;
+
+    // What a lifecycle method raised, and its entries for errors().
+    PyObject *m_exception = nullptr;
+    std::vector<ErrorEntry> m_failures;
+
+    const IWorkflowComponent *m_workflow = nullptr; // borrowed
 
     // ----- helper: get a Python attr as std::string ---
     std::string pystr(const char *attr) const
@@ -106,35 +119,38 @@ class PyModelComponentBridge
         return result;
     }
 
-    // ----- helper: call a no-arg method, ignoring return ---
-    void pycall(const char *method) const
+    // ----- helper: take the pending exception as this component's failure.
+    // Needs the GIL. ---
+    void fail()
     {
-        PyGILState_STATE gs = PyGILState_Ensure();
-        PyObject *ret = PyObject_CallMethod(m_pyobj, method, nullptr);
-        Py_XDECREF(ret);
-        if (PyErr_Occurred())
-            PyErr_Print();
-        PyGILState_Release(gs);
+        PyRef raised = takeException();
+        ErrorEntry entry;
+        entry.severity = ErrorEntry::Severity::Fatal;
+        entry.source = pystr("id");
+        entry.message = describeException(raised.get());
+        m_failures.push_back(std::move(entry));
+        Py_XDECREF(std::exchange(m_exception, Py_XNewRef(raised.get())));
     }
 
-    // ----- helper: call a method with a string arg ---
-    void pycall_str(const char *method, const std::string &arg) const
+    // ----- helper: call a lifecycle method, ignoring return ---
+    void pycall(const char *method)
     {
-        PyGILState_STATE gs = PyGILState_Ensure();
-        PyObject *ret = PyObject_CallMethod(
-            m_pyobj, method, "s", arg.c_str());
-        Py_XDECREF(ret);
-        if (PyErr_Occurred())
-            PyErr_Print();
-        PyGILState_Release(gs);
+        const GilGuard gil;
+        if (!PyRef(PyObject_CallMethod(m_pyobj, method, nullptr)))
+            fail();
     }
 
     // ----- helper: call validate(), return vector<string> ---
-    std::vector<std::string> pycall_validate() const
+    std::vector<std::string> pycall_validate()
     {
         PyGILState_STATE gs = PyGILState_Ensure();
         std::vector<std::string> msgs;
         PyObject *ret = PyObject_CallMethod(m_pyobj, "validate", nullptr);
+        if (!ret)
+        {
+            fail();
+            msgs.push_back(m_failures.back().message);
+        }
         if (ret && PyList_Check(ret))
         {
             Py_ssize_t n = PyList_Size(ret);
@@ -165,9 +181,10 @@ public:
 
     ~PyModelComponentBridge() override
     {
-        PyGILState_STATE gs = PyGILState_Ensure();
+        const GilGuard gil;
+        m_itemBridges.clear();
+        Py_XDECREF(m_exception);
         Py_DECREF(m_pyobj);
-        PyGILState_Release(gs);
     }
 
     // Non-copyable
@@ -176,6 +193,9 @@ public:
 
     /// Get the wrapped Python object (borrowed reference).
     PyObject *pyObject() const { return m_pyobj; }
+
+    /// What a lifecycle method last raised (borrowed), or null.
+    PyObject *exception() const { return m_exception; }
 
     // ==================================================================
     // ISignal<std::string> — property changed
@@ -319,89 +339,94 @@ public:
 
     [[nodiscard]] ComponentStatus status() const override
     {
-        return static_cast<ComponentStatus>(pyint("status"));
+        return m_exception ? HydroCouple::IModelComponent::ComponentStatus::Failed
+                           : static_cast<ComponentStatus>(pyint("status"));
     }
 
     [[nodiscard]] std::vector<IArgument *> arguments() const override
     {
-        // Phase 1: Python-side arguments not bridged to C++ IArgument*.
-        return {};
+        return bridgedItems<IArgument>("arguments");
     }
 
     [[nodiscard]] std::vector<IInput *> inputs() const override
     {
-        // Phase 1: Python-side inputs not bridged to C++ IInput*.
-        return {};
+        return bridgedItems<IInput>("inputs");
     }
 
     [[nodiscard]] std::vector<IOutput *> outputs() const override
     {
-        // Phase 1: Python-side outputs not bridged to C++ IOutput*.
-        return {};
+        return bridgedItems<IOutput>("outputs");
     }
 
-    [[nodiscard]] std::vector<IComponentDataItem *> bridgedItems(const char *attribute) const
+    /*!
+     * \brief The C++ side of each data item in a sequence attribute.
+     *
+     * An item that wraps a C++ object is that object. Any other gets a bridge,
+     * one per Python object whichever attribute names it, so that pointers
+     * stay stable across calls.
+     *
+     * \throws std::runtime_error when the attribute raises, or holds an item
+     *         that is no \p Item.
+     */
+    template <typename Item>
+    [[nodiscard]] std::vector<Item *> bridgedItems(const char *attribute) const
     {
-        // Bridge each Python data item in the named sequence attribute to a
-        // real C++ IComponentDataItem*. Bridges are cached by Python identity
-        // (one cache for results and states, which may overlap) so pointers
-        // stay stable across calls.
-        PyGILState_STATE gs = PyGILState_Ensure();
-        std::vector<IComponentDataItem *> out;
-        PyObject *val = PyObject_GetAttrString(m_pyobj, attribute);
-        if (val)
+        const GilGuard gil;
+        const PyRef value(PyObject_GetAttrString(m_pyobj, attribute));
+        const PyRef list(value ? PySequence_Fast(value.get(), "data items must be a sequence")
+                               : nullptr);
+        if (!list)
+            throwPythonError();
+        std::vector<Item *> items;
+        for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(list.get()); ++i)
         {
-            PyObject *seq = PySequence_Fast(val, "data items must be a sequence");
-            if (seq)
-            {
-                Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
-                out.reserve(static_cast<size_t>(n));
-                for (Py_ssize_t i = 0; i < n; ++i)
-                {
-                    PyObject *item = PySequence_Fast_GET_ITEM(seq, i); // borrowed
-                    PyComponentDataItemBridge *bridge = nullptr;
-                    for (auto &existing : m_resultBridges)
-                    {
-                        if (existing->pyObject() == item)
-                        {
-                            bridge = existing.get();
-                            break;
-                        }
-                    }
-                    if (!bridge)
-                    {
-                        m_resultBridges.push_back(
-                            std::make_unique<PyComponentDataItemBridge>(
-                                item,
-                                const_cast<PyModelComponentBridge *>(this)));
-                        bridge = m_resultBridges.back().get();
-                    }
-                    out.push_back(bridge);
-                }
-                Py_DECREF(seq);
-            }
-            Py_DECREF(val);
+            auto *item = dynamic_cast<Item *>(itemFor(PySequence_Fast_GET_ITEM(list.get(), i)));
+            if (!item)
+                throw std::runtime_error("item " + std::to_string(i) + " of " + attribute +
+                                         " is not of the kind that belongs there");
+            items.push_back(item);
         }
-        if (PyErr_Occurred())
-            PyErr_Print();
-        PyGILState_Release(gs);
-        return out;
+        return items;
+    }
+
+    /// The C++ side of one of this component's data items. Needs the GIL.
+    IComponentDataItem *itemFor(PyObject *object) const
+    {
+        if (IComponentDataItem *native = wrapperHooks().itemOf(object))
+            return native;
+        for (const auto &existing : m_itemBridges)
+            if (existing->pyObject() == object)
+                return existing.get();
+        m_itemBridges.push_back(
+            makeItemBridge(object, const_cast<PyModelComponentBridge *>(this)));
+        return m_itemBridges.back().get();
     }
 
     [[nodiscard]] std::vector<IComponentDataItem *> results() const override
     {
-        return bridgedItems("results");
+        return bridgedItems<IComponentDataItem>("results");
     }
 
     [[nodiscard]] std::vector<IComponentDataItem *> states() const override
     {
         // A Python component that predates states() reports none.
-        if (!PyObject_HasAttrString(m_pyobj, "states"))
-            return {};
-        return bridgedItems("states");
+        {
+            const GilGuard gil;
+            if (!PyObject_HasAttrString(m_pyobj, "states"))
+                return {};
+        }
+        return bridgedItems<IComponentDataItem>("states");
     }
 
-    void initialize() override { pycall("initialize"); }
+    void initialize() override
+    {
+        {
+            const GilGuard gil;
+            Py_CLEAR(m_exception);
+            m_failures.clear();
+        }
+        pycall("initialize");
+    }
 
     [[nodiscard]] std::vector<std::string> validate() override
     {
@@ -410,22 +435,32 @@ public:
 
     void prepare() override { pycall("prepare"); }
 
-    void update(const std::vector<IOutput *> & /*requiredOutputs*/ = {}) override
+    void update(const std::vector<IOutput *> &requiredOutputs = {}) override
     {
-        pycall("update");
+        if (requiredOutputs.empty())
+            return pycall("update");
+        const GilGuard gil;
+        const PyRef outputs(PyList_New(0));
+        for (IOutput *output : requiredOutputs)
+        {
+            const PyRef item = pythonItem(output);
+            if (!outputs || !item || PyList_Append(outputs.get(), item.get()) != 0)
+                return fail();
+        }
+        if (!PyRef(PyObject_CallMethod(m_pyobj, "update", "O", outputs.get())))
+            fail();
     }
 
     void finish() override { pycall("finish"); }
 
     [[nodiscard]] const IWorkflowComponent *workflow() const override
     {
-        return nullptr;
+        return m_workflow;
     }
 
-    void setWorkflow(const IWorkflowComponent * /*workflow*/) override
-    {
-        // Store on the Python side if needed; not bridged in Phase 1.
-    }
+    /// Kept here and not given to the Python component, which nothing would
+    /// tell when the workflow is destroyed.
+    void setWorkflow(const IWorkflowComponent *workflow) override { m_workflow = workflow; }
 
     // ==================================================================
     // Capabilities — translate the Python set of Capability IntEnums
@@ -508,6 +543,9 @@ public:
         if (PyErr_Occurred())
             PyErr_Print();
         PyGILState_Release(gs);
+        entries.insert(entries.end(), m_failures.begin(), m_failures.end());
+        if (clearAfterRead)
+            m_failures.clear();
         return entries;
     }
 
@@ -521,16 +559,128 @@ public:
 
     void setReferenceDirectory(const std::string &dir) override
     {
-        pycall_str("set_reference_directory", dir);
+        const GilGuard gil;
+        const PyRef value(PyUnicode_FromStringAndSize(
+            dir.data(), static_cast<Py_ssize_t>(dir.size())));
+        if (!value || PyObject_SetAttrString(m_pyobj, "reference_directory", value.get()) != 0)
+            throwPythonError();
+    }
+};
+
+// ============================================================================
+// PyTimeModelComponentBridge
+// ============================================================================
+
+/// A point in time or a period, as last read from Python. Its values are set
+/// by the bridge that owns it, so its signal never fires.
+class PyTimeValue final : public virtual Temporal::ITimeSpan
+{
+public:
+    double day = 0.0;    ///< Julian day, the start of a period.
+    double length = 0.0; ///< Length of a period in days.
+
+    void connect(const std::shared_ptr<ISlot<std::string>> &) override {}
+    void disconnect(const std::shared_ptr<ISlot<std::string>> &) override {}
+    void blockSignals(bool) override {}
+
+    [[nodiscard]] double julianDay() const override { return day; }
+    [[nodiscard]] double modifiedJulianDay() const override { return day - 2400000.5; }
+    [[nodiscard]] double serialDate() const override { return day - 1721058.5; }
+    [[nodiscard]] double duration() const override { return length; }
+    [[nodiscard]] double endJulianDay() const override { return day + length; }
+
+protected:
+    void emit(std::string) override {}
+};
+
+/// The bridge of a Python component with a clock (hydrocouple.temporal's
+/// ITimeModelComponent).
+class PyTimeModelComponentBridge final : public PyModelComponentBridge,
+                                         public virtual Temporal::ITimeModelComponent
+{
+    mutable PyTimeValue m_now;
+    mutable PyTimeValue m_period;
+
+    static double real(PyObject *object, const char *attribute)
+    {
+        const PyRef value(PyObject_GetAttrString(object, attribute));
+        const double result = value ? PyFloat_AsDouble(value.get()) : -1.0;
+        if (PyErr_Occurred())
+            throwPythonError();
+        return result;
+    }
+
+public:
+    using PyModelComponentBridge::PyModelComponentBridge;
+
+    [[nodiscard]] Temporal::IDateTime *currentDateTime() const override
+    {
+        const GilGuard gil;
+        const PyRef now(PyObject_GetAttrString(pyObject(), "current_date_time"));
+        if (!now)
+            throwPythonError();
+        if (now.get() == Py_None)
+            return nullptr;
+        m_now.day = real(now.get(), "julian_day");
+        return &m_now;
+    }
+
+    [[nodiscard]] Temporal::ITimeSpan *simulationPeriod() const override
+    {
+        const GilGuard gil;
+        const PyRef period(PyObject_GetAttrString(pyObject(), "simulation_period"));
+        if (!period)
+            throwPythonError();
+        if (period.get() == Py_None)
+            return nullptr;
+        m_period.day = real(period.get(), "julian_day");
+        m_period.length = real(period.get(), "duration");
+        return &m_period;
+    }
+
+    [[nodiscard]] double nextDateTimeJulianDay() const override
+    {
+        const GilGuard gil;
+        return real(pyObject(), "next_date_time_julian_day");
     }
 };
 
 // ============================================================================
 // Factory helper — callable from Cython
 // ============================================================================
-inline PyModelComponentBridge *make_py_component_bridge(PyObject *pyobj)
+/// The bridge \p pyobj needs: one with a clock when it is a time model component.
+inline IModelComponent *make_py_component_bridge(PyObject *pyobj)
 {
+    const PyRef temporal(PyImport_ImportModule("hydrocouple.temporal"));
+    const PyRef type(temporal ? PyObject_GetAttrString(temporal.get(), "ITimeModelComponent")
+                              : nullptr);
+    const int timed = type ? PyObject_IsInstance(pyobj, type.get()) : -1;
+    if (timed < 0)
+        throwPythonError();
+    if (timed)
+        return new PyTimeModelComponentBridge(pyobj);
     return new PyModelComponentBridge(pyobj);
+}
+
+/// The Python component behind a bridge (borrowed), or null for a C++ one.
+inline PyObject *python_component_of(IModelComponent *component)
+{
+    const auto *bridge = dynamic_cast<PyModelComponentBridge *>(component);
+    return bridge ? bridge->pyObject() : nullptr;
+}
+
+/// Tells the slots of a bridged Python component that a property changed.
+inline void emit_property_changed(IModelComponent *component, const std::string &propertyName)
+{
+    dynamic_cast<PyModelComponentBridge &>(*component).emitPropertyChanged(propertyName);
+}
+
+/// What a lifecycle method of a bridged Python component last raised
+/// (borrowed), or null.
+inline PyObject *python_exception_of(IModelComponent *component)
+{
+    const auto *bridge = dynamic_cast<PyModelComponentBridge *>(component);
+    return bridge ? bridge->exception() : nullptr;
 }
 
 } // namespace Python

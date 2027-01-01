@@ -1,7 +1,7 @@
 /*!
  * \file hydrocouplespatialwkb.h
  * \author Caleb Buahin <caleb.buahin@gmail.com>
- * \version 2.0.0-beta.1
+ * \version 2.0.0-beta.2
  * \brief Well-Known Binary (WKB) geometry: type codes, the decoded building blocks, and
  *        byte-order-aware reading and writing of the byte stream.
  * \details OGC Simple Features Access (SFA, part 1) defines WKB as the binary exchange form

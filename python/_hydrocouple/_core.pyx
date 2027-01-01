@@ -22,9 +22,10 @@ from libcpp.set cimport set as cppset
 from libcpp.memory cimport shared_ptr, unique_ptr
 from libcpp.typeinfo cimport type_info
 from libc.stdint cimport int32_t, int64_t, uint64_t, uintptr_t
-from cpython.ref cimport PyObject, Py_DECREF
+from cpython.ref cimport PyObject, Py_DECREF, Py_INCREF
 
 cimport _hydrocouple._core as cpp
+cimport _hydrocouple._bridge as pybridge
 cimport _hydrocouple._signal as bridge
 cimport _hydrocouple._dlpack as dl
 
@@ -1424,13 +1425,17 @@ cdef cpp.IOutput* _output_pointer(object output) except? NULL:
 
 
 cdef cpp.IInput* _input_pointer(object input) except? NULL:
-    """The IInput* behind an input wrapper, or NULL for None."""
+    """The IInput* behind an input wrapper, or behind the input of a bridged
+    Python component; NULL for None."""
     if input is None:
         return NULL
-    if not isinstance(input, CppInputWrapper):
+    if isinstance(input, CppInputWrapper):
+        return (<CppInputWrapper>input)._input
+    cdef cpp.IInput* bridged = cpp.asInput(pybridge.bridgedItem(<PyObject*>input))
+    if bridged == NULL:
         raise TypeError(f"expected a C++ input wrapper or None, got "
                         f"{type(input).__name__}")
-    return (<CppInputWrapper>input)._input
+    return bridged
 
 
 cdef class CppInputWrapper(CppComponentDataItemWrapper):
@@ -2413,6 +2418,25 @@ cdef object wrap_model_component(cpp.IModelComponent* ptr):
     return None if ptr == NULL else CppModelComponentWrapper.wrap(ptr)
 
 
+cdef CppModelComponentWrapper model_component(object component):
+    from hydrocouple.core import IModelComponent
+    cdef CppModelComponentWrapper wrapper
+    if isinstance(component, CppModelComponentWrapper):
+        return <CppModelComponentWrapper>component
+    if not isinstance(component, IModelComponent):
+        raise TypeError(f"expected a model component, got "
+                        f"{type(component).__name__}")
+    wrapper = CppModelComponentWrapper.wrap(
+        pybridge.make_py_component_bridge(<PyObject*>component))
+    wrapper._owned.reset(wrapper._ptr)
+    return wrapper
+
+
+cdef object python_exception(CppModelComponentWrapper component):
+    cdef PyObject* raised = pybridge.python_exception_of(component._ptr)
+    return None if raised == NULL else <object>raised
+
+
 cdef object wrap_model_component_info(cpp.IModelComponentInfo* ptr):
     return None if ptr == NULL else CppModelComponentInfoWrapper.wrap(ptr)
 
@@ -2422,9 +2446,6 @@ cdef object wrap_model_component_info(cpp.IModelComponentInfo* ptr):
 # ---------------------------------------------------------------------------
 cdef class CppWorkflowComponentWrapper(CppIdentityWrapper):
     """Wrapper around a C++ ``HydroCouple::IWorkflowComponent`` pointer."""
-
-    cdef cpp.IWorkflowComponent* _ptr
-    cdef unique_ptr[cpp.IWorkflowComponent] _owned
 
     def __cinit__(self, *args, **kwargs):
         self._ptr = NULL
@@ -2526,23 +2547,40 @@ cdef class CppWorkflowComponentWrapper(CppIdentityWrapper):
                 CppModelComponentWrapper.wrap(comps[i]), self))
         return result
 
-    def add_model_component(self, CppModelComponentWrapper component not None,
+    def add_model_component(self, component,
                             model_role_identifier=None) -> bool:
         """Add a model component to the workflow, optionally into a role.
-        The component is kept alive while it is a member."""
+        The component is kept alive while it is a member.
+
+        A component written in Python is added behind a bridge;
+        :attr:`model_components` then holds the bridge's wrapper, whose
+        inputs and outputs can be connected to those of compiled components.
+        """
         cdef string message
+        cdef CppModelComponentWrapper member = model_component(component)
         cdef bint ok = self._ptr.addModelComponent(
-            component._ptr, _identity_pointer(model_role_identifier),
+            member._ptr, _identity_pointer(model_role_identifier),
             &message)
         if ok:
-            _record_link(_LINK_MEMBER, self, component, False)
+            _record_link(_LINK_MEMBER, self, member, False)
         return ok
 
-    def remove_model_component(
-            self, CppModelComponentWrapper component not None) -> bool:
+    def remove_model_component(self, component) -> bool:
         """Remove a model component from the workflow."""
-        cdef bint ok = self._ptr.removeModelComponent(component._ptr)
-        _drop_link(_LINK_MEMBER, self, component, False)
+        cdef CppModelComponentWrapper member
+        if component is None:
+            raise TypeError("component must not be None")
+        if not isinstance(component, CppModelComponentWrapper):
+            for found in self.model_components:
+                member = <CppModelComponentWrapper>found
+                if pybridge.python_component_of(member._ptr) == <PyObject*>component:
+                    component = member
+                    break
+            else:
+                return False
+        member = <CppModelComponentWrapper>component
+        cdef bint ok = self._ptr.removeModelComponent(member._ptr)
+        _drop_link(_LINK_MEMBER, self, member, False)
         return ok
 
     # -- Signal/slot -------------------------------------------------------
@@ -2572,12 +2610,37 @@ cdef object wrap_workflow(cpp.IWorkflowComponent* ptr):
 # ---------------------------------------------------------------------------
 # PyComponentBridge
 # ---------------------------------------------------------------------------
+# What the C++ bridges ask of the wrapper classes (py_bridge_support.h).
+
+cdef PyObject* _hook_wrap_item(cpp.IComponentDataItem* item) except NULL with gil:
+    wrapper = wrap_data_item(item)
+    Py_INCREF(wrapper)
+    return <PyObject*>wrapper
+
+
+cdef cpp.IComponentDataItem* _hook_item_of(PyObject* item) noexcept with gil:
+    if isinstance(<object>item, CppComponentDataItemWrapper):
+        return (<CppComponentDataItemWrapper><object>item)._ptr
+    return NULL
+
+
+pybridge.wrapperHooks().wrapItem = _hook_wrap_item
+pybridge.wrapperHooks().itemOf = _hook_item_of
+
+
 cdef class PyComponentBridge:
     """Wrap a Python ``IModelComponent`` so it can be passed to C++ code.
 
     The bridge owns a C++ ``PyModelComponentBridge`` instance that forwards
     every virtual call back into the wrapped Python object, including the
-    v2 ``capabilities()`` and ``errors()`` contracts.
+    v2 ``capabilities()`` and ``errors()`` contracts. Its arguments, inputs,
+    outputs and results are bridged too, so C++ can configure it, connect it
+    and exchange values with it. C++ gets copies of their dimensions and value
+    definitions, made when it asks for them.
+
+    A lifecycle method that raises makes the component ``Failed`` to C++,
+    with the exception's text in ``errors()``; :attr:`exception` is the
+    exception itself.
 
     Usage::
 
@@ -2590,7 +2653,7 @@ cdef class PyComponentBridge:
     """
 
     def __cinit__(self, object py_component):
-        self._bridge = cpp.make_py_component_bridge(<PyObject*>py_component)
+        self._bridge = pybridge.make_py_component_bridge(<PyObject*>py_component)
 
     def __dealloc__(self):
         if self._bridge != NULL:
@@ -2599,16 +2662,23 @@ cdef class PyComponentBridge:
 
     cdef cpp.IModelComponent* ptr(self):
         """Return the underlying C++ IModelComponent pointer."""
-        return <cpp.IModelComponent*>self._bridge
+        return self._bridge
 
     def emit_property_changed(self, str property_name):
         """Emit a property-changed signal to all connected C++ slots."""
-        self._bridge.emitPropertyChanged(property_name.encode("utf-8"))
+        pybridge.emit_property_changed(
+            self._bridge, property_name.encode("utf-8"))
 
     @property
     def py_object(self):
         """The wrapped Python component object."""
-        return <object>self._bridge.pyObject()
+        return <object>pybridge.python_component_of(self._bridge)
+
+    @property
+    def exception(self):
+        """What a lifecycle method last raised, or ``None``."""
+        cdef PyObject* raised = pybridge.python_exception_of(self.ptr())
+        return None if raised == NULL else <object>raised
 
 
 # ---------------------------------------------------------------------------

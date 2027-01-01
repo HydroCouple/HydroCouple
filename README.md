@@ -36,7 +36,7 @@ Two principles govern the standard: the interface headers contain **no executabl
 
 ## Overview
 
-HydroCouple version **2.0.0-beta.1** defines eight header files — each targeting a distinct modeling concern — that together describe a full component coupling framework:
+HydroCouple version **2.0.0-beta.2** defines eight header files — each targeting a distinct modeling concern — that together describe a full component coupling framework:
 
 | Header | Namespace | Concern |
 |---|---|---|
@@ -88,9 +88,9 @@ No runtime library dependencies are required — all headers use only the C++ st
 
 ```
 HydroCouple/
-├── CMakeLists.txt              # Build configuration (v2.0.0-beta.1, header-only INTERFACE target)
+├── CMakeLists.txt              # Build configuration (v2.0.0-beta.2, header-only INTERFACE target)
 ├── CMakePresets.json           # Presets for Windows, Linux, macOS
-├── vcpkg.json                  # vcpkg manifest (hydrocouple 2.0.0-beta.1)
+├── vcpkg.json                  # vcpkg manifest (hydrocouple 2.0.0-beta.2)
 ├── vcpkg-configuration.json    # vcpkg registry configuration
 ├── License                     # MIT License
 ├── CHANGELOG.md                # Release notes
@@ -195,9 +195,9 @@ cmake --build build --target package
 ```
 
 Generates:
-- **Windows:** `HydroCouple-2.0.0-beta.1-win64.zip` + `HydroCouple.amd64.windows.2.0.0-beta.1.nupkg`
-- **Linux:** `HydroCouple-2.0.0-beta.1-Linux.tar.gz` + `HydroCouple.x86_64.linux.2.0.0-beta.1.nupkg`
-- **macOS:** `HydroCouple-2.0.0-beta.1-Darwin.tar.gz` + `HydroCouple.arm64.darwin.2.0.0-beta.1.nupkg`
+- **Windows:** `HydroCouple-2.0.0-beta.2-win64.zip` + `HydroCouple.amd64.windows.2.0.0-beta.2.nupkg`
+- **Linux:** `HydroCouple-2.0.0-beta.2-Linux.tar.gz` + `HydroCouple.x86_64.linux.2.0.0-beta.2.nupkg`
+- **macOS:** `HydroCouple-2.0.0-beta.2-Darwin.tar.gz` + `HydroCouple.arm64.darwin.2.0.0-beta.2.nupkg`
 
 A version tag publishes the NuGet packages to the [HydroCouple GitHub Packages feed](https://nuget.pkg.github.com/HydroCouple/index.json).
 
@@ -213,7 +213,7 @@ find_package(HydroCouple REQUIRED)
 target_link_libraries(my_model PRIVATE HydroCouple::HydroCouple)
 ```
 
-`HydroCouple_VERSION` is numeric (`2.0.0`) and the same for every pre-release; `HydroCouple_FULL_VERSION` is the full one (`2.0.0-beta.1`).
+`HydroCouple_VERSION` is numeric (`2.0.0`) and the same for every pre-release; `HydroCouple_FULL_VERSION` is the full one (`2.0.0-beta.2`).
 
 The `HydroCouple::HydroCouple` target is an `INTERFACE` library. Linking it propagates:
 - Include directory for the HydroCouple headers
@@ -253,7 +253,7 @@ The manifest in the repository root is for building HydroCouple itself. It decla
 | Field | Value |
 |---|---|
 | `name` | `hydrocouple` |
-| `version-semver` | `2.0.0-beta.1` |
+| `version-semver` | `2.0.0-beta.2` |
 | `license` | `MIT` |
 | `homepage` | `https://hydrocouple.org` |
 | Host dependencies | `vcpkg-cmake`, `vcpkg-cmake-config` |
@@ -266,7 +266,7 @@ The registry is configured to the official Microsoft vcpkg registry at baseline 
 
 ## API Overview
 
-HydroCouple version 2.0.0-beta.1 provides eight header files defining interfaces for component-based integrated modeling:
+HydroCouple version 2.0.0-beta.2 provides eight header files defining interfaces for component-based integrated modeling:
 
 | Header | Namespace | Purpose |
 |---|---|---|
@@ -310,7 +310,7 @@ which remain the normative definition.
 
 ## Python Bindings
 
-The [`python/`](python/README.md) package (`hydrocouple`, PEP 440 version `2.0.0b1`) mirrors the standard 1:1 as Python abstract base classes and bridges both directions through Cython:
+The [`python/`](python/README.md) package (`hydrocouple`, PEP 440 version `2.0.0b2`) mirrors the standard 1:1 as Python abstract base classes and bridges both directions through Cython:
 
 - **Python consuming C++:** `hydrocouple.loader.load()` opens a compiled component library and drives it from Python, exchanging fields as NumPy arrays through the zero-copy hyperslab data plane (the ndarray *is* the `BufferDescriptor` — data pointer, dtype, shape, strides), with the GIL released around C++ compute.
 - **C++ consuming Python:** `PyComponentBridge` presents a Python component to C++ workflows as a real `IModelComponent*`, including its data items, `capabilities()`, and `errors()` queue.

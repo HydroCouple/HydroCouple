@@ -14,8 +14,8 @@ authors:
 - family-names: "Horsburgh"
   given-names: "Jeffery S."
   orcid: "https://orcid.org/0000-0002-0768-3196"
-version: 2.0.0-beta.1
-date-released: 2026-12-26
+version: 2.0.0-beta.2
+date-released: 2027-01-01
 # All versions; each release also has a DOI of its own on Zenodo.
 doi: 10.5281/zenodo.25661617
 license: MIT

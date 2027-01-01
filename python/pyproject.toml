@@ -50,6 +50,11 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 hydrocouple = ["py.typed"]
+# For packages that compile against the bindings; setup.py adds the interface headers.
+_hydrocouple = ["*.pxd", "include/*.h"]
+
+[tool.setuptools.exclude-package-data]
+_hydrocouple = ["include/*test*.h"]
 
 [tool.setuptools.packages.find]
 include = ["hydrocouple*", "_hydrocouple*"]
@@ -63,8 +68,9 @@ manylinux-x86_64-image = "manylinux_2_28"
 manylinux-aarch64-image = "manylinux_2_28"
 # setuptools: tests/component_build.py compiles the test components with the
 # toolchain the extension was built with (MSVC on Windows), because the loader
-# refuses a library whose ABI stamp differs from the extension's.
-test-requires = ["pytest", "setuptools>=77"]
+# refuses a library whose ABI stamp differs from the extension's. Cython:
+# tests/test_declarations.py compiles a module of another package against them.
+test-requires = ["pytest", "setuptools>=77", "Cython>=3.0"]
 # The suite runs against the installed wheel, so nothing may put the source tree
 # (which has no compiled modules) ahead of it: importlib mode keeps pytest from
 # inserting python/ on sys.path, and the ini's pythonpath "." is narrowed to
