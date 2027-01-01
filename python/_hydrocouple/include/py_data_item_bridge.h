@@ -16,6 +16,7 @@
 
 #include <Python.h>
 #include "hydrocouple.h"
+#include "py_bridge_support.h"
 
 #include <algorithm>
 #include <memory>
@@ -149,6 +150,11 @@ class PyComponentDataItemBridge
                         msg = "";
                     }
                 }
+                else if (!ret)
+                {
+                    // Taken now: the calls below would clear it.
+                    msg = takeExceptionText();
+                }
                 Py_XDECREF(ret);
                 Py_DECREF(pyStart);
                 Py_DECREF(pyCount);
@@ -168,10 +174,8 @@ class PyComponentDataItemBridge
 
         if (PyErr_Occurred())
         {
-            PyErr_Print();
+            msg = takeExceptionText();
             ok = false;
-            if (msg.empty())
-                msg = "python exception in data-plane call";
         }
         PyGILState_Release(gs);
         if (message)
@@ -185,11 +189,14 @@ public:
         : m_pyobj(obj), m_owner(owner)
     {
         Py_INCREF(m_pyobj);
+        itemBridges()[m_pyobj] = this;
     }
 
     ~PyComponentDataItemBridge() override
     {
         PyGILState_STATE gs = PyGILState_Ensure();
+        if (bridgedItem(m_pyobj) == this)
+            itemBridges().erase(m_pyobj);
         Py_DECREF(m_pyobj);
         PyGILState_Release(gs);
     }
