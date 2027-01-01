@@ -87,8 +87,8 @@ def get_include() -> str:
     return str(Path(_hydrocouple.__file__).parent / "include")
 
 
-# PEP 440 form of the C++ release designation 2.0.0-beta.1
-__version__ = "2.0.0b1"
+# PEP 440 form of the C++ release designation 2.0.0-beta.2
+__version__ = "2.0.0b2"
 
 __all__ = [
     "ArgumentInputType",

@@ -10,7 +10,7 @@
     a owl:Ontology ;
     dcterms:title "HydroCouple interface vocabulary"@en ;
     rdfs:comment "The concepts of the HydroCouple component interface standard — its interfaces, enumerations, accessors and lifecycle state machines — generated from the C++ headers, which remain the normative definition."@en ;
-    owl:versionInfo "2.0.0-beta.1 (interface ABI 5)" ;
+    owl:versionInfo "2.0.0-beta.2 (interface ABI 5)" ;
     dcterms:license <https://opensource.org/licenses/MIT> ;
     rdfs:seeAlso <https://github.com/HydroCouple/HydroCouple> .
 

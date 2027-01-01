@@ -29,7 +29,7 @@ project(
 # Pre-release designation. CMake's project(VERSION) only accepts numeric
 # components, so the suffix is carried separately and composed into the
 # full version used for hydrocoupleversion.h, packaging, and docs.
-set(HYDROCOUPLE_VERSION_SUFFIX "-beta.1")
+set(HYDROCOUPLE_VERSION_SUFFIX "-beta.2")
 set(HYDROCOUPLE_FULL_VERSION "${PROJECT_VERSION}${HYDROCOUPLE_VERSION_SUFFIX}")
 
 include(GNUInstallDirs)

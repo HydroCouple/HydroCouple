@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.0.0-beta.2 — 2027-01-01
+
+A release of the Python bindings. The C++ interface and its ABI (5) are those
+of 2.0.0-beta.1, so libraries built for that release need no rebuild.
 
 - **Python:** the wheel carries the bindings' Cython declarations and the C++
   headers they name, so another package can share the wrapper classes

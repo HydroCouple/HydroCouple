@@ -1,7 +1,7 @@
 /*!
  * \file hydrocouplehelpers.h
  * \author Caleb Buahin <caleb.buahin@gmail.com>
- * \version 2.0.0-beta.1
+ * \version 2.0.0-beta.2
  * \brief Convenience helpers for the HydroCouple interface standard, and the
  * normative lifecycle transition tables.
  * \details This header is the single deliberate exception to the standard's
