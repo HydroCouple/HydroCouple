@@ -415,6 +415,7 @@ https://doi.org/10.1016/j.envsoft.2018.07.015
 Please also cite the version of the software you used. Releases from 2.0.0-beta.1 on
 are archived on Zenodo, each with a DOI of its own:
 
+- 2.0.0-beta.2: [10.5281/zenodo.25885407](https://doi.org/10.5281/zenodo.25885407)
 - 2.0.0-beta.1: [10.5281/zenodo.25661618](https://doi.org/10.5281/zenodo.25661618)
 - all versions (resolves to the latest): [10.5281/zenodo.25661617](https://doi.org/10.5281/zenodo.25661617)
 
